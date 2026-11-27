@@ -13,6 +13,8 @@ import aiohttp
 from loguru import logger
 
 from app.core.escaping import escape_telegram_html, sanitize_href
+from app.domain.eligibility import is_company_muted
+from app.domain.normalization import is_india_location, is_target_opportunity
 
 
 @dataclass
@@ -24,6 +26,8 @@ class TelegramConfig:
 class TelegramNotifier:
     MAX_MSG_LEN = 4000
     DIGEST_THRESHOLD = 5
+    MAX_CYCLE_ALERTS = 10
+    COLD_START_THRESHOLD = 100
 
     TIER1_COMPANIES = {
         "crowdstrike", "palo alto networks", "cloudflare", "fortinet", "zscaler",
@@ -164,8 +168,7 @@ class TelegramNotifier:
         if not jobs:
             return ""
         lines = ["🔐 <b>New CyberSecurity Opportunities Found</b>", ""]
-        cap = self.DIGEST_THRESHOLD if len(jobs) > self.DIGEST_THRESHOLD else 10
-        from database import is_india_location, is_target_opportunity
+        cap = min(self.MAX_CYCLE_ALERTS, self.DIGEST_THRESHOLD if len(jobs) > self.DIGEST_THRESHOLD else 10)
 
         for i, job in enumerate(jobs[:cap], 1):
             title = escape_telegram_html(job.get("title", "Unknown"))
@@ -205,39 +208,61 @@ class TelegramNotifier:
         lines.append(f"\n📊 Total new: {len(jobs)}")
         return "\n".join(lines)
 
-    async def send_job_alert(self, jobs: list[dict[str, Any]], db=None) -> bool:
+    async def send_job_alert(self, jobs: list[dict[str, Any]], db=None, *, cold_start: bool = False) -> bool:
+        if not jobs:
+            return True
+        if cold_start or len(jobs) >= self.COLD_START_THRESHOLD:
+            logger.info(f"Cold-start / spike suppression active for {len(jobs)} jobs; suppressing per-job Telegram flood.")
+            return True
+
+        # Filter muted companies & dismissed jobs prior to dispatch
+        if db and hasattr(db, "get_user_profile"):
+            try:
+                muted = set(db.get_user_profile().get("muted_companies", []))
+                if muted:
+                    jobs = [j for j in jobs if not is_company_muted(j.get("company", ""), muted)]
+            except Exception as e:
+                logger.error(f"Error checking muted companies during alert: {e}")
+
         if not jobs:
             return True
 
-        if db and hasattr(db, "get_active_subscriptions") and hasattr(db, "match_subscription"):
+        if db and hasattr(db, "get_active_subscriptions"):
             try:
+                from app.domain.normalization import match_subscription
+
                 active_subs = db.get_active_subscriptions()
                 if active_subs:
                     for j in jobs:
-                        matched = db.match_subscription(j.get("title", ""), j.get("company", ""), active_subs)
+                        matched = match_subscription(j.get("title", ""), j.get("company", ""), active_subs)
                         if matched:
                             j["is_subscribed_match"] = True
                             j["matched_subscription"] = matched
             except Exception as e:
                 logger.error(f"Error checking subscriptions during alert: {e}")
 
-        fingerprint = self._fingerprint(jobs)
+        # Enforce hard per-cycle digest cap prioritizing watchlist matches & highest match scores
+        ordered = sorted(
+            jobs,
+            key=lambda j: (bool(j.get("is_subscribed_match")), j.get("match_score") or 0, is_india_location(j.get("location"))),
+            reverse=True,
+        )[: self.MAX_CYCLE_ALERTS]
+
+        fingerprint = self._fingerprint(ordered)
         if db and db.is_alert_sent(fingerprint):
             logger.info("Alert already sent for this job batch — skipping dedup.")
             return True
 
-        from database import is_india_location, is_target_opportunity
-
-        india_jobs = [j for j in jobs if is_india_location(j.get("location"))]
+        india_jobs = [j for j in ordered if is_india_location(j.get("location"))]
         global_intern_jobs = [
             j
-            for j in jobs
+            for j in ordered
             if not is_india_location(j.get("location"))
             and is_target_opportunity(j.get("location"), j.get("remote"), j.get("job_type"), str(j.get("title", "")))
         ]
         other_jobs = [
             j
-            for j in jobs
+            for j in ordered
             if not is_india_location(j.get("location"))
             and not is_target_opportunity(j.get("location"), j.get("remote"), j.get("job_type"), str(j.get("title", "")))
         ]

@@ -1,3 +1,5 @@
+# Render Always-On Starter blueprint (note: persistent /var/data disk requires paid Starter plan;
+# for free zero-cost scheduled hosting, pair GitHub Actions `python main.py --run-once` or VPS systemd + HEARTBEAT_PING_URL)
 services:
   - type: web
     name: cybersec-intel-grid
@@ -19,5 +21,13 @@ services:
         value: /var/data/jobs.db
       - key: BACKUP_SYNC_DIR
         value: /var/data/backups
+      - key: HEARTBEAT_PING_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TELEGRAM_BACKUP_CHAT_ID
+        sync: false
       - key: PYTHON_VERSION
         value: 3.11.9

@@ -1,4 +1,4 @@
-"""Second-stage full job description fetcher and domain re-enrichment service."""
+"""Stage 2 full job description fetcher with finite-state machine & SPA/retry guards."""
 from __future__ import annotations
 
 import asyncio
@@ -11,9 +11,10 @@ import aiohttp
 from bs4 import BeautifulSoup
 
 from app.core.telemetry import log_structured
+from app.db import JobDatabase
+from app.db.jobs_write_repo import SPA_ONLY_DOMAINS
 from app.scraper.client import TieredHttpClient, detect_soft_block
 from app.scraper.traffic import DomainTrafficController
-from database import JobDatabase
 
 
 def extract_jd_from_html(html: str) -> str:
@@ -23,7 +24,6 @@ def extract_jd_from_html(html: str) -> str:
 
     soup = BeautifulSoup(html, "html.parser")
 
-    # 1. Try schema.org JobPosting JSON-LD first (structured & authoritative)
     for script in soup.find_all("script", type="application/ld+json"):
         raw = (script.string or "").strip()
         if not raw:
@@ -37,10 +37,9 @@ def extract_jd_from_html(html: str) -> str:
             if isinstance(node, dict) and node.get("@type") == "JobPosting" and node.get("description"):
                 desc_html = str(node["description"])
                 text = BeautifulSoup(desc_html, "html.parser").get_text(separator="\n", strip=True)
-                if len(text) >= 120:
+                if len(text) >= 100:
                     return _clean_whitespace(text)[:6000]
 
-    # 2. Target common ATS & job board description containers
     selectors = [
         "#content",
         ".job__description",
@@ -48,7 +47,6 @@ def extract_jd_from_html(html: str) -> str:
         "section.description",
         ".internship_details",
         ".job-description",
-        "[data-automation-id='jobPostingDescription']",
         "article",
         "main",
     ]
@@ -78,7 +76,7 @@ class EnrichmentStats:
 
 
 class JDEnricher:
-    """Fetches full job descriptions for short-snippet eligible listings and re-runs YOE/skills/match."""
+    """Fetches full JDs strictly for pending eligible jobs respecting SPA skips and max retry caps."""
 
     def __init__(self, db: JobDatabase, keywords: list[str] | None = None, writer: Any = None):
         self.db = db
@@ -112,27 +110,42 @@ class JDEnricher:
         sem = asyncio.Semaphore(concurrency)
 
         async def _process(job: dict[str, Any]) -> None:
+            jid = job["id"]
             url = (job.get("apply_url") or "").strip()
+            url_low = url.lower()
             if not url.startswith(("http://", "https://")):
                 stats.skipped += 1
+                await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "failed_permanent"))
                 return
+            if any(d in url_low for d in SPA_ONLY_DOMAINS):
+                stats.skipped += 1
+                await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "skipped_spa"))
+                return
+
             stats.attempted += 1
             async with sem:
                 try:
                     res = await asyncio.wait_for(client.fetch(url, retries=1), timeout=12.0)
+                    if res.status in (404, 410):
+                        stats.failed += 1
+                        await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "failed_permanent"))
+                        return
                     if res.soft_blocked or not res.text:
                         stats.skipped += 1
+                        await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "retry"))
                         return
                     blocked, _ = detect_soft_block(url, res.status, res.text)
                     if blocked:
                         stats.skipped += 1
+                        await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "retry"))
                         return
                     full_text = extract_jd_from_html(res.text)
-                    if len(full_text) <= len(job.get("description") or "") or len(full_text) < 120:
+                    if len(full_text) <= len(job.get("description") or "") or len(full_text) < 100:
                         stats.skipped += 1
+                        await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "retry"))
                         return
                     ok = await self._db_write(
-                        lambda: self.db.apply_jd_enrichment(job["id"], full_text, self.keywords)
+                        lambda: self.db.apply_jd_enrichment(jid, full_text, self.keywords)
                     )
                     if ok:
                         stats.enriched += 1
@@ -140,7 +153,8 @@ class JDEnricher:
                         stats.skipped += 1
                 except Exception as exc:
                     stats.failed += 1
-                    log_structured("debug", "jd_enrich_failed", job_id=job.get("id", ""), error=str(exc))
+                    await self._db_write(lambda: self.db.mark_jd_attempt_result(jid, "retry"))
+                    log_structured("debug", "jd_enrich_failed", job_id=jid, error=str(exc))
 
         try:
             await asyncio.gather(*(_process(c) for c in candidates))

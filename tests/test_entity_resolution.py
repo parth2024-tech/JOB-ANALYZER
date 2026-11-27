@@ -4,8 +4,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from app.domain.entity_resolution import canonicalize_url, resolve_canonical_identity
+from app.domain.models import JobEntry
 from app.domain.normalization import extract_compensation, extract_experience, is_fresher_or_intern
-from database import JobEntry
+from app.scraper.base import CrawlOutcome
 
 
 def test_url_canonicalization_strips_tracking_params():
@@ -114,17 +115,15 @@ def test_lifecycle_miss_transitions_and_application_preservation(temp_db):
     assert temp_db.insert_job(j, ["appsec"]) is True
     assert temp_db.mark_applied("gh_life_1", status="interviewing") is True
 
-    # Empty seen set or unhealthy crawl (304 / soft-block) must NOT mass-expire live jobs
-    guard_res = temp_db.mark_source_misses("Snyk", set(), expire_after=2)
-    assert guard_res == {"stale": 0, "expired": 0}
-    guard_unhealthy = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=False)
-    assert guard_unhealthy == {"stale": 0, "expired": 0}
+    # Degraded/blocked or 304 must NEVER advance misses
+    assert temp_db.mark_source_misses("Snyk", set(), expire_after=2, outcome=CrawlOutcome.DEGRADED_OR_BLOCKED) == {"stale": 0, "expired": 0}
+    assert temp_db.mark_source_misses("Snyk", set(), expire_after=2, outcome=CrawlOutcome.UNCHANGED_304) == {"stale": 0, "expired": 0}
 
-    # Healthy crawl that saw other jobs -> missing listing transitions stale -> expired
-    res1 = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=True)
+    # Valid empty authoritative crawl (COMPLETE_VALID with set()) expires ghost jobs (fixes Immortal-Job Paradox)
+    res1 = temp_db.mark_source_misses("Snyk", set(), expire_after=2, outcome=CrawlOutcome.COMPLETE_VALID)
     assert res1["stale"] == 1
     # 2nd miss -> expired
-    res2 = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=True)
+    res2 = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, outcome=CrawlOutcome.COMPLETE_VALID)
     assert res2["expired"] == 1
 
     # Purge must preserve job referenced in applications (never orphan Kanban tracking)

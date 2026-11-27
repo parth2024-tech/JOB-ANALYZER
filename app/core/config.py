@@ -28,6 +28,8 @@ class AppSettings(BaseSettings):
     config_path: str = Field(default="config.yaml", alias="CONFIG_PATH")
     proxy_url: str = Field(default="", alias="PROXY_URL")
     backup_sync_dir: str = Field(default="", alias="BACKUP_SYNC_DIR")
+    heartbeat_ping_url: str = Field(default="", alias="HEARTBEAT_PING_URL")
+    telegram_backup_chat_id: str = Field(default="", alias="TELEGRAM_BACKUP_CHAT_ID")
 
     # Optional HTTP Basic Auth (disabled locally by default; set both env vars to gate public deployments)
     basic_auth_user: str = Field(default="", alias="BASIC_AUTH_USER")

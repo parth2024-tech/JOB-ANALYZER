@@ -4,12 +4,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from app.domain.models import JobEntry
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry
 
 
 class NaukriPlaywrightAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="playwright", authoritative=False, supports_conditional_http=False)
+    metadata = AdapterMetadata(family="playwright", authoritative=False, supports_conditional_http=False, lane="slow")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> list[dict[str, str]]:
         try:

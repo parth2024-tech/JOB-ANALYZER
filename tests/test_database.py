@@ -1,5 +1,8 @@
 """Tests for database module."""
-from database import is_india_location, is_target_opportunity
+from app.domain.normalization import (
+    is_india_location,
+    is_target_opportunity,
+)
 
 
 class TestJobDatabase:
@@ -218,7 +221,7 @@ class TestSubscriptionsAndTrends:
 
     def test_match_subscription_logic(self):
         """Test tokenized matching with stop words and wildcards."""
-        from database import match_subscription
+        from app.domain.normalization import match_subscription
 
         subs = [
             {"id": 1, "company": "Cloudflare", "role": "security and intern", "active": True},
@@ -311,12 +314,12 @@ class TestSubscriptionsAndTrends:
         """Test year ranges parsing, freshness buckets, and max_exp filtering."""
         from datetime import datetime, timedelta, timezone
 
-        from database import (
-            compute_freshness_bucket,
-            extract_min_exp_years,
-            is_fresher_or_intern,
-            parse_year_ranges,
-        )
+        from app.domain.normalization import (
+    compute_freshness_bucket,
+    extract_min_exp_years,
+    is_fresher_or_intern,
+    parse_year_ranges,
+)
         from scraper import JobEntry
 
         # 1. Test parse_year_ranges
@@ -376,7 +379,7 @@ class TestWellfoundAndInternshalaExtensions:
     """Test Wellfound & Internshala extensions: stipend parsing, in-office classification, and filters."""
 
     def test_extract_stipend_inr(self):
-        from database import extract_stipend_inr
+        from app.domain.normalization import extract_stipend_inr
 
         # Range
         val, disp = extract_stipend_inr("₹ 18,000 - 20,000 /month")
@@ -403,7 +406,7 @@ class TestWellfoundAndInternshalaExtensions:
         assert disp5 == ""
 
     def test_in_office_india_classification(self):
-        from database import is_in_office_india_opportunity
+        from app.domain.normalization import is_in_office_india_opportunity
 
         # Bangalore in-office
         assert is_in_office_india_opportunity("Bangalore, Karnataka", False) is True
@@ -417,7 +420,7 @@ class TestWellfoundAndInternshalaExtensions:
         assert is_in_office_india_opportunity("London, UK", False) is False
 
     def test_is_tech_or_cyber_job(self):
-        from database import is_tech_or_cyber_job
+        from app.domain.normalization import is_tech_or_cyber_job
 
         # Cybersecurity roles should be accepted
         assert is_tech_or_cyber_job("Security Analyst", "SIEM, SOC, Splunk") is True
@@ -436,7 +439,7 @@ class TestWellfoundAndInternshalaExtensions:
     def test_in_office_india_db_filtering_and_stats(self, temp_db):
         from datetime import datetime, timezone
 
-        from database import JobEntry
+        from app.domain.models import JobEntry
 
         today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 

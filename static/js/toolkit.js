@@ -114,15 +114,15 @@ export async function saveUserSkills(reloadFn) {
   state.mutedCompanies = [...new Set(parsedMuted)];
   localStorage.setItem("userSkills", JSON.stringify(state.userSkills));
   toggleProfileModal();
-  showToast("Saving profile & rescoring database jobs...");
+  showToast("Saving profile & queuing background rescore...");
 
   const res = await saveProfile({
     skills: state.userSkills,
     muted_companies: state.mutedCompanies,
     prefer_internship: state.preferInternship,
   });
-  if (res) {
-    showToast(`Profile saved (${res.rescored || 0} jobs rescored)`);
+  if (res && typeof res.rescored === "number") {
+    showToast(`Profile saved (${res.rescored} jobs rescored)`);
   }
   if (reloadFn) reloadFn();
 }

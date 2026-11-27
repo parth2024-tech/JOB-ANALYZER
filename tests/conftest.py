@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from database import JobDatabase
+from app.db import JobDatabase
 from notifier import TelegramConfig
 
 

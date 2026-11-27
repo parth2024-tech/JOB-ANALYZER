@@ -8,16 +8,16 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from app.core.telemetry import log_structured
-from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import (
-    JobEntry,
+from app.domain.models import JobEntry
+from app.domain.normalization import (
     is_in_office_india_opportunity,
     is_strictly_cyber_job,
 )
+from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
 
 
 class WellfoundAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="wellfound_seo", authoritative=False, supports_conditional_http=False)
+    metadata = AdapterMetadata(family="wellfound_seo", authoritative=False, supports_conditional_http=False, lane="slow")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> str | None:
         hdrs = {

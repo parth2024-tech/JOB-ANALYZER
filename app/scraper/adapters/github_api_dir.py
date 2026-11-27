@@ -6,8 +6,9 @@ import json
 import re
 from typing import Any
 
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
 
 
 class GitHubApiDirAdapter(BaseAdapter):
@@ -21,14 +22,16 @@ class GitHubApiDirAdapter(BaseAdapter):
             files = json.loads(content)
         except json.JSONDecodeError:
             return []
-        md_files = [f for f in files if isinstance(f, dict) and f.get("name", "").endswith(".md")]
+        md_files = [f for f in files if isinstance(f, dict) and f.get("name", "").endswith(".md")][:30]
+        dl_sem = asyncio.Semaphore(6)
 
         async def _dl(f_info: dict[str, Any]) -> tuple[str, str] | None:
             dl_url = f_info.get("download_url")
             if not dl_url:
                 return None
-            body = await fetch_fn(dl_url)
-            return (f_info.get("name", ""), body) if body else None
+            async with dl_sem:
+                body = await fetch_fn(dl_url)
+                return (f_info.get("name", ""), body) if body else None
 
         results = await asyncio.gather(*(_dl(f) for f in md_files), return_exceptions=True)
         return [r for r in results if isinstance(r, tuple)]

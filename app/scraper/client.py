@@ -58,6 +58,10 @@ def detect_soft_block(url: str, status: int, body: str) -> tuple[bool, str]:
     if "linkedin.com" in domain:
         if ("/authwall" in lower or "sign in to view" in lower or "join now to see" in lower) and "base-card" not in lower:
             return True, "linkedin_authwall"
+        if "/jobs-guest/" in url.lower() and "base-card" not in lower and "job-search-card" not in lower:
+            genuine_empty = ("no matching jobs" in lower) or ("couldn't find a match" in lower) or ("0 results" in lower)
+            if not genuine_empty and (len(lower.strip()) < 2500 or "<html" in lower):
+                return True, "linkedin_empty_throttle_shell"
 
     if "wellfound.com" in domain and "<html" in lower and "__next_data__" not in lower:
         return True, "wellfound_empty_shell"

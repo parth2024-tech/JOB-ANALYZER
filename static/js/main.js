@@ -122,7 +122,9 @@ async function hydrateApplicationsAndRenderKanban() {
       });
     }
   } catch {}
-  renderKanban(Object.values(state.jobCache));
+  if (!document.querySelector(".kanban-card.dragging")) {
+    renderKanban(Object.values(state.jobCache));
+  }
 }
 
 function updatePagination() {
@@ -664,20 +666,30 @@ function setupDelegatedEvents() {
 
   // Kanban drag-and-drop
   const kb = document.getElementById("kanban-board");
+  let draggedJobId = "";
   kb?.addEventListener("dragstart", (e) => {
     const card = e.target.closest(".kanban-card");
     if (!card) return;
-    e.dataTransfer?.setData("text/plain", card.dataset.jobId || "");
+    draggedJobId = card.dataset.jobId || "";
+    e.dataTransfer?.setData("text/plain", draggedJobId);
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
     card.classList.add("dragging");
     playCyberSound("click");
   });
   kb?.addEventListener("dragend", (e) => {
+    draggedJobId = "";
     e.target.closest(".kanban-card")?.classList.remove("dragging");
+  });
+  kb?.addEventListener("dragenter", (e) => {
+    const col = e.target.closest(".kanban-col-body");
+    if (!col) return;
+    e.preventDefault();
   });
   kb?.addEventListener("dragover", (e) => {
     const col = e.target.closest(".kanban-col-body");
     if (!col) return;
     e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     col.classList.add("drag-over");
   });
   kb?.addEventListener("dragleave", (e) => {
@@ -689,7 +701,8 @@ function setupDelegatedEvents() {
     if (!col) return;
     e.preventDefault();
     col.classList.remove("drag-over");
-    const jid = e.dataTransfer?.getData("text/plain");
+    const jid = e.dataTransfer?.getData("text/plain") || draggedJobId;
+    draggedJobId = "";
     const targetStage = col.dataset.stage;
     if (jid && targetStage) {
       changeJobStage(jid, targetStage);

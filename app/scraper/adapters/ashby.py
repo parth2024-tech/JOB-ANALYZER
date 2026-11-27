@@ -1,15 +1,16 @@
-"""Ashby ATS public posting API adapter."""
+"""Ashby ATS public posting API adapter supporting live jobs[] and legacy jobPostings[] schemas."""
 from __future__ import annotations
 
 import json
 from typing import Any
 
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
 
 
 class AshbyAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="ashby", authoritative=True, supports_conditional_http=True)
+    metadata = AdapterMetadata(family="ashby", authoritative=True, supports_conditional_http=True, lane="fast")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> str | None:
         return await fetch_fn(f"https://api.ashbyhq.com/posting-api/job-board/{src.url}", use_conditional=True)
@@ -21,7 +22,7 @@ class AshbyAdapter(BaseAdapter):
             data = json.loads(raw_payload)
         except json.JSONDecodeError:
             return [], 0
-        postings = data.get("jobPostings", [])
+        postings = data.get("jobs") if isinstance(data, dict) and "jobs" in data else (data.get("jobPostings", []) if isinstance(data, dict) else [])
         if not isinstance(postings, list):
             return [], 0
 
@@ -29,16 +30,16 @@ class AshbyAdapter(BaseAdapter):
         for posting in postings:
             if not isinstance(posting, dict):
                 continue
-            title = posting.get("title", "").strip()
-            if not is_strictly_cyber_job(title):
+            title = str(posting.get("title") or "").strip()
+            desc = str(posting.get("descriptionPlain") or "")[:4500]
+            if not is_strictly_cyber_job(title, desc):
                 continue
-            loc = posting.get("locationName", "") or ""
-            team = posting.get("teamName", "") or ""
-            comp = posting.get("compensationTierSummary", "") or ""
-            desc = (posting.get("descriptionPlain", "") or "")[:3000]
+            loc = str(posting.get("location") or posting.get("locationName") or "")
+            team = str(posting.get("team") or posting.get("teamName") or posting.get("department") or "")
+            comp = str(posting.get("compensationTierSummary") or "")
             if comp:
                 desc = f"Compensation: {comp}\n\n{desc}"
-            jt_raw = (posting.get("employmentType", "") or "").lower()
+            jt_raw = str(posting.get("employmentType") or "").lower()
             if "intern" in jt_raw or "intern" in title.lower():
                 job_type = "internship"
             elif "contract" in jt_raw:
@@ -47,6 +48,8 @@ class AshbyAdapter(BaseAdapter):
                 job_type = "part-time"
             else:
                 job_type = "full-time"
+            apply_url = str(posting.get("applyUrl") or posting.get("applyLink") or posting.get("jobUrl") or "")
+            published = str(posting.get("publishedAt") or posting.get("publishedDate") or "")
             entries.append(
                 JobEntry(
                     id=f"ashby_{src.name}_{posting.get('id', abs(hash(title + loc)))}",
@@ -55,12 +58,12 @@ class AshbyAdapter(BaseAdapter):
                     title=title,
                     company=src.name,
                     location=loc or "Remote",
-                    remote=bool(posting.get("isRemote", False)) or "remote" in str(loc).lower(),
+                    remote=bool(posting.get("isRemote", False)) or "remote" in loc.lower(),
                     job_type=job_type,
                     domain_tags=[team] if team else [],
                     description=desc[:5000],
-                    apply_url=posting.get("applyLink", posting.get("jobUrl", "")),
-                    posted_date=posting.get("publishedDate", ""),
+                    apply_url=apply_url,
+                    posted_date=published,
                     ats_provider="Ashby",
                 )
             )

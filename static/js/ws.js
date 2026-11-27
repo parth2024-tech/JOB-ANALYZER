@@ -54,6 +54,10 @@ export function connectWebSocket() {
         if (_onStatsRefreshCallback) _onStatsRefreshCallback();
       } else if (msg.event === "watchlist_match" && msg.data) {
         showToast(`Watchlist Match: ${msg.data.title} @ ${msg.data.company}`, 4000);
+      } else if (msg.event === "rescore_complete" && msg.data) {
+        showToast(`Profile rescored (${msg.data.rescored || 0} jobs updated)`, 2500);
+        if (_onNewJobsCallback) _onNewJobsCallback();
+        if (_onStatsRefreshCallback) _onStatsRefreshCallback();
       } else if (msg.event === "scrape_started") {
         showToast("Scrape cycle started in background...", 3000);
       }

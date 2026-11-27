@@ -12,8 +12,8 @@ from app.core.telemetry import detect_scrape_anomalies
 from app.db.backup import create_online_backup, prune_retention
 from app.db.writer import AsyncDBWriter
 from app.domain.matcher import score_job_match
+from app.domain.models import JobEntry
 from app.services.outbox import OutboxRelay
-from database import JobEntry
 
 
 @pytest.mark.asyncio
@@ -156,3 +156,97 @@ def test_online_backup_and_retention(temp_db, tmp_path):
         assert "outbox_events" in tables
     res = prune_retention(temp_db.db_path)
     assert set(res.keys()) == {"pruned_runs", "pruned_snapshots", "pruned_outbox"}
+
+
+@pytest.mark.asyncio
+async def test_multi_task_concurrent_sqlite_writer_and_fts_parity(temp_db):
+    """Simultaneous upserts, JD enrichment, chunked rescore, FTS5 queries, and Kanban updates keep 100% parity."""
+    writer = AsyncDBWriter(max_queue_size=512)
+    writer.start()
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        async def batch_ingester(worker_id: int):
+            entries = [
+                JobEntry(
+                    id=f"conc_{worker_id}_{k}",
+                    source="Greenhouse",
+                    source_url="https://boards.greenhouse.io/cloudflare",
+                    title=f"AppSec Intern {worker_id}-{k}",
+                    company=f"SecVendor{worker_id}",
+                    location="Bengaluru, India",
+                    remote=False,
+                    job_type="internship",
+                    domain_tags=[],
+                    description="Short title",
+                    apply_url=f"https://boards.greenhouse.io/cloudflare/jobs/{worker_id}{k:03d}",
+                    posted_date=now,
+                )
+                for k in range(10)
+            ]
+            await writer.execute(lambda: temp_db.insert_jobs_batch(entries, ["appsec"], cold_start=True))
+
+        async def enricher_worker():
+            await asyncio.sleep(0.02)
+            for k in range(5):
+                await writer.execute(
+                    lambda idx=k: temp_db.apply_jd_enrichment(
+                        f"conc_0_{idx}",
+                        "Hands-on Python, OWASP, SIEM, Wireshark and Burp Suite vulnerability testing internship with full telemetry description.",
+                        ["appsec", "siem"],
+                    )
+                )
+
+        async def rescorer_worker():
+            await asyncio.sleep(0.01)
+            await temp_db.rescore_in_background(writer=writer, chunk_size=5)
+
+        async def query_and_kanban_worker():
+            for _ in range(8):
+                await asyncio.to_thread(temp_db.get_jobs_filtered, search="AppSec", sort_by="match_score")
+                await asyncio.sleep(0.01)
+            await writer.execute(lambda: temp_db.mark_applied("conc_0_0", status="interviewing"))
+
+        await asyncio.gather(
+            batch_ingester(0),
+            batch_ingester(1),
+            batch_ingester(2),
+            enricher_worker(),
+            rescorer_worker(),
+            query_and_kanban_worker(),
+        )
+        assert temp_db.verify_or_rebuild_fts() is True
+        with temp_db._conn() as conn:
+            jobs_c = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            fts_c = conn.execute("SELECT COUNT(*) FROM jobs_fts").fetchone()[0]
+            assert jobs_c == 30 and fts_c == 30
+    finally:
+        writer.stop()
+
+
+def test_snooze_auto_resurrects_into_inbox(temp_db):
+    temp_db.insert_job(
+        JobEntry(
+            id="snooze_1",
+            source="Greenhouse",
+            source_url="https://boards.greenhouse.io/cloudflare",
+            title="SOC Analyst Intern",
+            company="Cloudflare",
+            location="Remote",
+            remote=True,
+            job_type="internship",
+            domain_tags=[],
+            description="SIEM alerts",
+            apply_url="https://boards.greenhouse.io/cloudflare/jobs/999",
+        ),
+        ["soc"],
+    )
+    temp_db.triage_job("snooze_1", "snooze", snooze_days=7)
+    assert temp_db.get_jobs_filtered(triage_view="inbox")["total"] == 0
+    assert temp_db.get_jobs_filtered(triage_view="snoozed")["total"] == 1
+
+    # Simulate snoozed_until passing -> self-healing sweep restores to inbox
+    with temp_db._write_conn() as conn:
+        conn.execute("UPDATE jobs SET snoozed_until = '2020-01-01T00:00:00+00:00' WHERE id = 'snooze_1'")
+    assert temp_db.wake_expired_snoozes() == 1
+    assert temp_db.get_jobs_filtered(triage_view="inbox")["total"] == 1
+    assert temp_db.get_jobs_filtered(triage_view="snoozed")["total"] == 0

@@ -1,10 +1,11 @@
 """Tests for personal-first CyberSecWebServer REST API, triage, profile rescoring, and optional Basic Auth."""
+import asyncio
 import base64
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from database import JobEntry
+from app.domain.models import JobEntry
 from web_server import CyberSecWebServer
 
 
@@ -42,7 +43,8 @@ async def test_personal_endpoints_profile_and_triage(temp_db):
         resp = await client.put("/api/profile", json={"skills": ["python", "siem", "owasp"], "prefer_internship": True})
         assert resp.status == 200
         upd = await resp.json()
-        assert upd["rescored"] >= 1
+        assert upd["rescore"] == "queued"
+        await asyncio.sleep(0.15)
 
         # 2. Match score cursor pagination
         resp = await client.get("/api/jobs?sort=match_score&freshness=24h")

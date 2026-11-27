@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
 
 
 class RecruiteeAdapter(BaseAdapter):

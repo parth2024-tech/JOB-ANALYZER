@@ -1,16 +1,18 @@
-"""Orchestrator delegating source ingestion to 18 isolated adapter plugins with TieredHttpClient."""
+"""Dual-lane orchestrator with three-state CrawlOutcome miss tracking & HTTP telemetry."""
 from __future__ import annotations
 
 import asyncio
 import contextvars
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import aiohttp
 import yaml
 
 from app.core.telemetry import log_structured, new_run_id, set_correlation_context
+from app.db import JobDatabase, SourceHealthTracker
+from app.domain.models import JobEntry
 from app.scraper.adapters import (
     AshbyAdapter,
     BambooHRAdapter,
@@ -31,10 +33,9 @@ from app.scraper.adapters import (
     WorkableAdapter,
     WorkdayAdapter,
 )
-from app.scraper.base import BaseAdapter, SourceConfig
+from app.scraper.base import BaseAdapter, CrawlOutcome, SourceConfig
 from app.scraper.client import USER_AGENTS, FetchResult, TieredHttpClient
 from app.scraper.traffic import CircuitBreakerRegistry, DomainTrafficController
-from database import JobDatabase, JobEntry, SourceHealthTracker
 
 
 @dataclass
@@ -43,6 +44,8 @@ class _FetchOutcome:
     soft_blocked: bool = False
     soft_block_reason: str = ""
     http_status: int = 200
+    statuses: list[int] = field(default_factory=list)
+    fetch_failed: bool = False
 
 
 _OUTCOME_VAR: contextvars.ContextVar[_FetchOutcome | None] = contextvars.ContextVar("scrape_fetch_outcome", default=None)
@@ -56,7 +59,6 @@ class ScraperEngine:
         self.session: aiohttp.ClientSession | None = None
         self.client: TieredHttpClient | None = None
         self.keywords = self.config.get("keywords", {}).get("domains", [])
-        self._sem = asyncio.Semaphore(8)
         self.traffic = DomainTrafficController(default_concurrency=4)
         self.breakers = CircuitBreakerRegistry(failure_threshold=3, base_cooldown_seconds=60.0)
         self._health_tracker = SourceHealthTracker(self.db)
@@ -122,7 +124,6 @@ class ScraperEngine:
         extra_headers: dict[str, str] | None = None,
         use_conditional: bool = False,
     ) -> str | None:
-        """Fetch URL using TieredHttpClient with conditional HTTP caching & soft-block detection."""
         cond_headers: dict[str, str] = {}
         if use_conditional:
             cached = await asyncio.to_thread(self.db.get_http_cache, url)
@@ -144,11 +145,14 @@ class ScraperEngine:
         if outcome is not None:
             if result.status:
                 outcome.http_status = result.status
+                outcome.statuses.append(result.status)
             if result.not_modified:
                 outcome.not_modified = True
             if result.soft_blocked:
                 outcome.soft_blocked = True
                 outcome.soft_block_reason = result.soft_block_reason
+            if result.text is None and not result.not_modified:
+                outcome.fetch_failed = True
 
         if result.text and use_conditional and (result.etag or result.last_modified):
             await self._db_write(
@@ -156,101 +160,136 @@ class ScraperEngine:
             )
         return result.text
 
+    def _resolve_crawl_outcome(self, outcome: _FetchOutcome, raw: Any) -> CrawlOutcome:
+        if outcome.soft_blocked or outcome.fetch_failed:
+            return CrawlOutcome.DEGRADED_OR_BLOCKED
+        if outcome.not_modified:
+            return CrawlOutcome.UNCHANGED_304
+        if raw is None:
+            return CrawlOutcome.DEGRADED_OR_BLOCKED
+        if any(s in (403, 404, 410, 429, 500, 502, 503, 504) for s in outcome.statuses):
+            return CrawlOutcome.DEGRADED_OR_BLOCKED
+        return CrawlOutcome.COMPLETE_VALID
+
     async def _execute_adapter(self, adapter: BaseAdapter, src: SourceConfig, **kwargs: Any) -> tuple[int, int]:
         if self.breakers.is_open(src.name):
             log_structured("info", "circuit_breaker_skipped", source=src.name)
             return 0, 0
 
-        outcome = _FetchOutcome()
-        token = _OUTCOME_VAR.set(outcome)
-        fetch_timeout = 110.0 if adapter.metadata.family in {"linkedin_guest", "playwright"} else 45.0
+        outcome = _OUTCOME_VAR.get()
+        local_outcome = outcome if outcome is not None else _FetchOutcome()
+        token = _OUTCOME_VAR.set(local_outcome)
+        fetch_timeout = 95.0 if adapter.metadata.lane == "slow" else 28.0
         try:
             raw = await asyncio.wait_for(adapter.fetch_raw(src, self.fetch, **kwargs), timeout=fetch_timeout)
-            if outcome.soft_blocked:
-                raise RuntimeError(f"Soft-blocked ({outcome.soft_block_reason})")
-            if not raw:
-                return 0, 0
-            entries, total = adapter.parse(raw, src)
-            if not entries:
-                return 0, total
+            if local_outcome.soft_blocked:
+                raise RuntimeError(f"Soft-blocked ({local_outcome.soft_block_reason})")
 
-            new_count = await self._db_write(lambda: self.db.insert_jobs_batch(entries, self.keywords))
-            healthy_full_crawl = not outcome.not_modified and not outcome.soft_blocked and total > 0
-            if adapter.metadata.authoritative and healthy_full_crawl:
+            crawl_outcome = self._resolve_crawl_outcome(local_outcome, raw)
+            entries, total = adapter.parse(raw, src) if raw else ([], 0)
+            new_count = 0
+            if entries:
+                new_count = await self._db_write(lambda: self.db.insert_jobs_batch(entries, self.keywords))
+
+            if adapter.metadata.authoritative:
                 seen_ids = {e.id for e in entries}
                 await self._db_write(
-                    lambda: self.db.mark_source_misses(
-                        src.name, seen_ids, healthy_full_crawl=healthy_full_crawl
-                    )
+                    lambda: self.db.mark_source_misses(src.name, seen_ids, outcome=crawl_outcome)
                 )
             return new_count, total
         finally:
             _OUTCOME_VAR.reset(token)
 
-    async def scrape_all(self) -> dict[str, int]:
-        """Run all configured adapter plugins concurrently with fault isolation."""
-        run_id = new_run_id()
-        set_correlation_context(run_id=run_id)
+    def _build_lane_tasks(self, lane: str, run_id: str) -> list[Any]:
         sources_cfg = self.config.get("sources", {})
         tasks = []
+        if lane == "fast":
+            for src in sources_cfg.get("rss_feeds", []):
+                tasks.append(self._run_source(self.scrape_rss, SourceConfig(**src), run_id=run_id, timeout=30.0))
+            for src in sources_cfg.get("github_repos", []):
+                fn = self.scrape_github_api_dir if src.get("type") == "github_api_dir" else self.scrape_github_markdown
+                tasks.append(self._run_source(fn, SourceConfig(**src), run_id=run_id, timeout=35.0))
+            for src in sources_cfg.get("json_apis", []):
+                tasks.append(self._run_source(self.scrape_json_api, SourceConfig(**src), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("ats_boards", []):
+                tasks.append(self._run_source(self.scrape_ats_board, SourceConfig(**src), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("lever_boards", []):
+                tasks.append(self._run_source(self.scrape_lever_board, SourceConfig(name=src["name"], url=src["slug"], type="lever"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("ashby_boards", []):
+                tasks.append(self._run_source(self.scrape_ashby_board, SourceConfig(name=src["name"], url=src["slug"], type="ashby"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("smartrecruiters_boards", []):
+                tasks.append(self._run_source(self.scrape_smartrecruiters_board, SourceConfig(name=src["name"], url=src["slug"], type="smartrecruiters"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("bamboohr_boards", []):
+                tasks.append(self._run_source(self.scrape_bamboohr_board, SourceConfig(name=src["name"], url=src["slug"], type="bamboohr"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("workable_boards", []):
+                tasks.append(self._run_source(self.scrape_workable_board, SourceConfig(name=src["name"], url=src["slug"], type="workable"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("recruitee_boards", []):
+                tasks.append(self._run_source(self.scrape_recruitee_board, SourceConfig(name=src["name"], url=src["slug"], type="recruitee"), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("remotive_sources", []):
+                tasks.append(self._run_source(self.scrape_remotive, SourceConfig(**src), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("remoteok_sources", []):
+                tasks.append(self._run_source(self.scrape_remoteok, SourceConfig(**src), run_id=run_id, timeout=25.0))
+        elif lane == "slow":
+            for src in sources_cfg.get("workday_boards", []):
+                cluster = src.get("cluster", "wd5")
+                tasks.append(self._run_source(self.scrape_workday_board, SourceConfig(name=src["name"], url=f"{src['tenant']}|{cluster}|{src['site']}", type="workday"), run_id=run_id, timeout=60.0))
+            for src in sources_cfg.get("linkedin_guest", []):
+                tasks.append(self._run_source(self.scrape_linkedin_guest, SourceConfig(**src), run_id=run_id, timeout=100.0))
+            for src in sources_cfg.get("internshala_sources", []):
+                tasks.append(self._run_source(self.scrape_internshala_ajax, SourceConfig(**src), run_id=run_id, timeout=60.0))
+            for src in sources_cfg.get("wellfound_sources", []):
+                tasks.append(self._run_source(self.scrape_wellfound_seo, SourceConfig(**src), run_id=run_id, timeout=60.0))
+            for src in sources_cfg.get("playwright_sources", []):
+                tasks.append(self._run_source(self.scrape_naukri_playwright, SourceConfig(**src), run_id=run_id, timeout=60.0))
+        return tasks
 
-        for src in sources_cfg.get("rss_feeds", []):
-            tasks.append(self._run_source(self.scrape_rss, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("github_repos", []):
-            fn = self.scrape_github_api_dir if src.get("type") == "github_api_dir" else self.scrape_github_markdown
-            tasks.append(self._run_source(fn, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("json_apis", []):
-            tasks.append(self._run_source(self.scrape_json_api, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("ats_boards", []):
-            tasks.append(self._run_source(self.scrape_ats_board, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("lever_boards", []):
-            tasks.append(self._run_source(self.scrape_lever_board, SourceConfig(name=src["name"], url=src["slug"], type="lever"), run_id=run_id))
-        for src in sources_cfg.get("playwright_sources", []):
-            tasks.append(self._run_source(self.scrape_naukri_playwright, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("ashby_boards", []):
-            tasks.append(self._run_source(self.scrape_ashby_board, SourceConfig(name=src["name"], url=src["slug"], type="ashby"), run_id=run_id))
-        for src in sources_cfg.get("workday_boards", []):
-            tasks.append(self._run_source(self.scrape_workday_board, SourceConfig(name=src["name"], url=f"{src['tenant']}|{src['site']}", type="workday"), run_id=run_id))
-        for src in sources_cfg.get("smartrecruiters_boards", []):
-            tasks.append(self._run_source(self.scrape_smartrecruiters_board, SourceConfig(name=src["name"], url=src["slug"], type="smartrecruiters"), run_id=run_id))
-        for src in sources_cfg.get("bamboohr_boards", []):
-            tasks.append(self._run_source(self.scrape_bamboohr_board, SourceConfig(name=src["name"], url=src["slug"], type="bamboohr"), run_id=run_id))
-        for src in sources_cfg.get("workable_boards", []):
-            tasks.append(self._run_source(self.scrape_workable_board, SourceConfig(name=src["name"], url=src["slug"], type="workable"), run_id=run_id))
-        for src in sources_cfg.get("recruitee_boards", []):
-            tasks.append(self._run_source(self.scrape_recruitee_board, SourceConfig(name=src["name"], url=src["slug"], type="recruitee"), run_id=run_id))
-        for src in sources_cfg.get("linkedin_guest", []):
-            tasks.append(self._run_source(self.scrape_linkedin_guest, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("remotive_sources", []):
-            tasks.append(self._run_source(self.scrape_remotive, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("remoteok_sources", []):
-            tasks.append(self._run_source(self.scrape_remoteok, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("internshala_sources", []):
-            tasks.append(self._run_source(self.scrape_internshala_ajax, SourceConfig(**src), run_id=run_id))
-        for src in sources_cfg.get("wellfound_sources", []):
-            tasks.append(self._run_source(self.scrape_wellfound_seo, SourceConfig(**src), run_id=run_id))
-
-        results_list = await asyncio.gather(*tasks, return_exceptions=True)
+    async def scrape_fast_lane(self) -> dict[str, int]:
+        """Run fast API, ATS, GitHub, and RSS sources without blocking on slow anti-bot targets."""
+        run_id = new_run_id()
+        set_correlation_context(run_id=run_id)
+        results_list = await asyncio.gather(*self._build_lane_tasks("fast", run_id), return_exceptions=True)
         results: dict[str, int] = {}
-        for result in results_list:
-            if isinstance(result, dict):
-                results.update(result)
+        for r in results_list:
+            if isinstance(r, dict):
+                results.update(r)
         return results
 
-    async def _run_source(self, method, src: SourceConfig, run_id: str = "") -> dict[str, int]:
+    async def scrape_slow_lane(self) -> dict[str, int]:
+        """Run slow anti-bot & browser sources independently under isolated pacing budgets."""
+        run_id = new_run_id()
+        set_correlation_context(run_id=run_id)
+        results_list = await asyncio.gather(*self._build_lane_tasks("slow", run_id), return_exceptions=True)
+        results: dict[str, int] = {}
+        for r in results_list:
+            if isinstance(r, dict):
+                results.update(r)
+        return results
+
+    async def scrape_all(self) -> dict[str, int]:
+        """Run both Fast and Slow lanes concurrently with isolated timeouts."""
+        fast_res, slow_res = await asyncio.gather(self.scrape_fast_lane(), self.scrape_slow_lane())
+        merged = dict(fast_res)
+        merged.update(slow_res)
+        return merged
+
+    async def _run_source(self, method, src: SourceConfig, run_id: str = "", timeout: float = 35.0) -> dict[str, int]:
         start_time = time.time()
         new_jobs = 0
         total_fetched = 0
         status = "ok"
         error = ""
+        outcome = _FetchOutcome()
+        token = _OUTCOME_VAR.set(outcome)
         set_correlation_context(adapter=src.name)
         try:
-            result = await asyncio.wait_for(method(src), timeout=120.0)
+            result = await asyncio.wait_for(method(src), timeout=timeout)
             if isinstance(result, tuple):
                 new_jobs, total_fetched = result
             else:
                 new_jobs = result or 0
                 total_fetched = new_jobs
+            if outcome.not_modified:
+                status = "304"
             self.breakers.record_success(src.name)
         except Exception as e:
             status = "error"
@@ -258,13 +297,22 @@ class ScraperEngine:
             self.breakers.record_failure(src.name, error)
             log_structured("error", "adapter_run_failed", source=src.name, error=error)
         finally:
+            _OUTCOME_VAR.reset(token)
             latency_ms = (time.time() - start_time) * 1000
+            http_status = outcome.http_status
             await self._db_write(
                 lambda: self.db.log_scrape_run(
-                    src.name, new_jobs, total_fetched, status, error, run_id=run_id, latency_ms=latency_ms
+                    src.name,
+                    new_jobs,
+                    total_fetched,
+                    status,
+                    error,
+                    run_id=run_id,
+                    latency_ms=latency_ms,
+                    http_status=http_status,
                 )
             )
-            self._health_tracker.record_run(src.name, status == "ok", total_fetched, new_jobs, latency_ms, error)
+            self._health_tracker.record_run(src.name, status in ("ok", "304"), total_fetched, new_jobs, latency_ms, error)
         return {src.name: new_jobs}
 
     # --- Backward-compatible Adapter Delegation Methods ---

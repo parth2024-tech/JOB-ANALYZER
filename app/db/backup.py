@@ -1,4 +1,4 @@
-"""Consistent SQLite online backup, integrity verification, gzip snapshots, and retention maintenance."""
+"""Consistent SQLite online backup, integrity check, retention hygiene, and off-host sync."""
 from __future__ import annotations
 
 import argparse
@@ -8,6 +8,9 @@ import shutil
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import aiohttp
+from loguru import logger
 
 
 def create_online_backup(
@@ -45,7 +48,7 @@ def create_verified_snapshot(
     sync_dir: str | Path | None = None,
     keep_rolling: int = 7,
 ) -> Path:
-    """Create a timestamped, integrity-verified gzipped backup and optionally mirror off-host."""
+    """Create a timestamped, integrity-verified gzipped backup and mirror to external mount if configured."""
     bdir = Path(backup_dir)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     snap_path = create_online_backup(
@@ -68,7 +71,42 @@ def create_verified_snapshot(
     return snap_path
 
 
-def prune_retention(db_path: str | Path, keep_runs_days: int = 30, keep_raw_days: int = 14) -> dict[str, int]:
+async def push_offhost_telegram_backup(
+    snap_path: str | Path,
+    *,
+    bot_token: str | None = None,
+    chat_id: str | None = None,
+) -> bool:
+    """Upload compressed SQLite snapshot to dedicated Telegram backup channel/chat (zero extra infra)."""
+    token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
+    target_chat = (chat_id or os.getenv("TELEGRAM_BACKUP_CHAT_ID", "")).strip()
+    if not (token and target_chat):
+        return False
+
+    path = Path(snap_path)
+    if not path.exists() or path.stat().st_size > 48 * 1024 * 1024:
+        return False
+
+    url = f"https://api.telegram.org/bot{token}/sendDocument"
+    data = aiohttp.FormData()
+    data.add_field("chat_id", target_chat)
+    data.add_field("caption", f"CyberSec Intel Grid verified SQLite backup: {path.name}")
+    data.add_field("document", path.read_bytes(), filename=path.name, content_type="application/gzip")
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, data=data, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+                if resp.status == 200:
+                    logger.info(f"Off-host Telegram backup uploaded: {path.name}")
+                    return True
+                logger.warning(f"Telegram backup upload failed ({resp.status})")
+                return False
+    except Exception as exc:
+        logger.warning(f"Telegram backup upload error: {exc}")
+        return False
+
+
+def prune_retention(db_path: str | Path, keep_runs_days: int = 90, keep_raw_days: int = 14) -> dict[str, int]:
     """Prune old scrape telemetry and raw staging payloads while keeping applications intact."""
     now = datetime.now(timezone.utc)
     runs_cutoff = (now - timedelta(days=keep_runs_days)).isoformat()

@@ -1,4 +1,4 @@
-"""Workday CXS JSON endpoint adapter."""
+"""Workday CXS JSON endpoint adapter supporting explicit wd1/wd3/wd5 clusters."""
 from __future__ import annotations
 
 import asyncio
@@ -6,21 +6,29 @@ from typing import Any
 
 import aiohttp
 
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
+
+
+def _parse_workday_spec(spec: str) -> tuple[str, str, str]:
+    parts = spec.split("|")
+    if len(parts) >= 3:
+        return parts[0], parts[1], parts[2]
+    return parts[0], "wd5", parts[1]
 
 
 class WorkdayAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="workday", authoritative=True, supports_conditional_http=False)
+    metadata = AdapterMetadata(family="workday", authoritative=True, supports_conditional_http=False, lane="slow")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> list[dict[str, Any]]:
         session: aiohttp.ClientSession | None = kwargs.get("session")
         user_agent: str = kwargs.get("user_agent", "Mozilla/5.0")
         if session is None or "|" not in src.url:
             return []
-        tenant, site = src.url.split("|", 1)
-        cxs_url = f"https://{tenant}.wd3.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
-        search_terms = ["intern", "entry level", "junior", "graduate", "fresher", "co-op", "trainee", "associate"]
+        tenant, cluster, site = _parse_workday_spec(src.url)
+        cxs_url = f"https://{tenant}.{cluster}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
+        search_terms = ["intern", "security", "entry level", "graduate"]
         seen_urls: set[str] = set()
         collected: list[dict[str, Any]] = []
 
@@ -37,7 +45,7 @@ class WorkdayAdapter(BaseAdapter):
                     cxs_url,
                     json=payload,
                     headers={"Content-Type": "application/json", "User-Agent": user_agent},
-                    timeout=aiohttp.ClientTimeout(total=15),
+                    timeout=aiohttp.ClientTimeout(total=12),
                 ) as resp:
                     if resp.status != 200:
                         continue
@@ -58,20 +66,20 @@ class WorkdayAdapter(BaseAdapter):
     def parse(self, raw_payload: Any, src: SourceConfig) -> tuple[list[JobEntry], int]:
         if not raw_payload or "|" not in src.url:
             return [], 0
-        tenant, site = src.url.split("|", 1)
+        tenant, cluster, site = _parse_workday_spec(src.url)
         entries: list[JobEntry] = []
         for jp in raw_payload:
             title = (jp.get("title") or "").strip()
             if not title or not is_strictly_cyber_job(title):
                 continue
             ext_path = jp.get("externalPath", "")
-            apply_url = f"https://{tenant}.wd3.myworkdayjobs.com{ext_path}" if ext_path else ""
+            apply_url = f"https://{tenant}.{cluster}.myworkdayjobs.com{ext_path}" if ext_path else ""
             locations = jp.get("locationsText", "Remote") or "Remote"
             entries.append(
                 JobEntry(
                     id=f"workday_{src.name}_{abs(hash(apply_url or title))}",
                     source=src.name,
-                    source_url=f"https://{tenant}.wd3.myworkdayjobs.com/{site}",
+                    source_url=f"https://{tenant}.{cluster}.myworkdayjobs.com/{site}",
                     title=title,
                     company=src.name,
                     location=locations,

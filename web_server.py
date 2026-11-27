@@ -1,4 +1,4 @@
-"""Personal-first async web server, unified background runtime host, WebSocket hub, and REST API."""
+"""Personal-first async web server, dual-lane runtime host, WebSocket hub, and non-blocking REST API."""
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 from aiohttp import WSMsgType, web
 from cachetools import TTLCache
 from loguru import logger
@@ -20,11 +21,12 @@ from app.core.config import AppSettings, resolve_bind_host
 from app.core.escaping import sanitize_csv_cell
 from app.core.events import EventBus
 from app.core.telemetry import detect_scrape_anomalies, new_run_id
+from app.db import JobDatabase
 from app.db.writer import AsyncDBWriter
+from app.domain.normalization import generate_application_routes
 from app.services.link_verifier import SmartLinkVerifier
 from app.services.outbox import OutboxRelay
 from app.services.runtime import UnifiedBackgroundRuntime
-from database import JobDatabase, generate_application_routes
 from notifier import TelegramNotifier, load_config, validate_telegram_config
 from scraper import ScraperEngine
 
@@ -65,9 +67,12 @@ class CyberSecWebServer:
         self.outbox_relay = OutboxRelay(self.db, self.event_bus, notifier=self.notifier, writer=self.writer)
 
         self._scrape_lock = asyncio.Lock()
+        self._slow_lock = asyncio.Lock()
         self._verify_lock = asyncio.Lock()
+        self._rescore_lock = asyncio.Lock()
         self.is_scraping = False
         self.is_verifying = False
+        self.is_rescoring = False
         self.active_scrape_run_id: str | None = None
         self.last_scrape_stats: dict[str, Any] = {}
         self.last_scrape_at: str | None = None
@@ -78,7 +83,8 @@ class CyberSecWebServer:
             self.outbox_relay,
             config_path=self.config_path,
             notifier=self.notifier,
-            scrape_callback=self._execute_scrape,
+            fast_scrape_callback=lambda: self._execute_scrape(lane="fast"),
+            slow_scrape_callback=lambda: self._execute_scrape(lane="slow"),
             verify_lock=self._verify_lock,
         )
 
@@ -94,33 +100,29 @@ class CyberSecWebServer:
         static_dir.mkdir(exist_ok=True)
         self.app.router.add_static("/static/", path=str(static_dir), name="static")
 
-        # Core jobs & triage
         self.app.router.add_get("/api/jobs", self.handle_api_jobs)
         self.app.router.add_get("/api/jobs/new", self.handle_api_jobs_new)
         self.app.router.add_get("/api/jobs/{id}", self.handle_api_job_detail)
         self.app.router.add_post("/api/jobs/{id}/triage", self.handle_api_triage_job)
 
-        # User profile & muted companies
         self.app.router.add_get("/api/profile", self.handle_api_get_profile)
         self.app.router.add_put("/api/profile", self.handle_api_update_profile)
         self.app.router.add_post("/api/companies/mute", self.handle_api_mute_company)
 
-        # Stats, telemetry & metadata
         self.app.router.add_get("/api/stats", self.handle_api_stats)
         self.app.router.add_get("/api/domains", self.handle_api_domains)
         self.app.router.add_get("/api/sources", self.handle_api_sources)
         self.app.router.add_get("/api/status", self.handle_api_status)
         self.app.router.add_get("/api/telemetry/anomalies", self.handle_api_anomalies)
+        self.app.router.add_get("/api/telemetry/dead-slugs", self.handle_api_dead_slugs)
         self.app.router.add_get("/api/company-categories", self.handle_api_company_categories)
         self.app.router.add_get("/api/search/suggestions", self.handle_api_suggestions)
         self.app.router.add_get("/api/scrape/history", self.handle_api_scrape_history)
 
-        # Applications Kanban
         self.app.router.add_get("/api/applications", self.handle_api_applications)
         self.app.router.add_post("/api/applications/{id}/apply", self.handle_api_apply)
         self.app.router.add_delete("/api/applications/{id}", self.handle_api_unapply)
 
-        # Subscriptions, trends, export
         self.app.router.add_get("/api/subscriptions", self.handle_api_subscriptions)
         self.app.router.add_post("/api/subscriptions", self.handle_api_create_subscription)
         self.app.router.add_delete("/api/subscriptions/{id}", self.handle_api_delete_subscription)
@@ -129,7 +131,6 @@ class CyberSecWebServer:
         self.app.router.add_get("/api/search/external", self.handle_api_external_search)
         self.app.router.add_get("/api/export/csv", self.handle_api_export_csv)
 
-        # Link validation & Scrape trigger
         self.app.router.add_post("/api/links/verify-all", self.handle_api_verify_all_links)
         self.app.router.add_post("/api/links/validate", self.handle_api_validate_link)
         self.app.router.add_post("/api/scrape", self.handle_api_scrape)
@@ -145,9 +146,10 @@ class CyberSecWebServer:
         self.writer.start()
         ok = await asyncio.to_thread(self.db.verify_or_rebuild_fts)
         logger.info(f"Startup FTS5 integrity check: {'ok' if ok else 'rebuilt'}")
+        woken = await self.writer.execute(lambda: self.db.wake_expired_snoozes())
         purge_res = await self.writer.execute(lambda: self.db.purge_expired_and_experienced_jobs(max_days=14))
-        logger.info(f"Startup lifecycle maintenance complete: {purge_res}")
-        self.runtime.start(interval_hours=4)
+        logger.info(f"Startup maintenance: woken_snoozes={woken}, lifecycle={purge_res}")
+        self.runtime.start(interval_hours=2, slow_interval_hours=4)
 
     async def _on_shutdown(self, app: web.Application) -> None:
         logger.info("Shutting down runtime, WebSocket clients, and DB writer...")
@@ -158,7 +160,6 @@ class CyberSecWebServer:
 
     @web.middleware
     async def _basic_auth_middleware(self, request: web.Request, handler):
-        """Optional HTTP Basic Auth activated ONLY when BASIC_AUTH_USER & BASIC_AUTH_PASS are configured."""
         user = self.settings.basic_auth_user
         pwd = self.settings.basic_auth_pass
         if not (user and pwd):
@@ -194,7 +195,6 @@ class CyberSecWebServer:
             return web.Response(text="Dashboard index.html not found.", status=404)
         return web.FileResponse(index_path)
 
-    # ========== WebSocket Hub ==========
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=30.0)
         await ws.prepare(request)
@@ -237,6 +237,20 @@ class CyberSecWebServer:
         for ws in dead:
             self._ws_queues.pop(ws, None)
             await ws.close(code=1008, message=b"Slow consumer")
+
+    async def _trigger_background_rescore(self) -> None:
+        if self._rescore_lock.locked():
+            return
+        async with self._rescore_lock:
+            self.is_rescoring = True
+            try:
+                rescored = await self.db.rescore_in_background(writer=self.writer, chunk_size=100)
+                _stats_cache.clear()
+                await self.event_bus.publish("rescore_complete", {"rescored": rescored})
+            except Exception as exc:
+                logger.error(f"Background rescore error: {exc}")
+            finally:
+                self.is_rescoring = False
 
     # ========== Jobs, Profile & Triage ==========
     async def handle_api_jobs(self, request: web.Request) -> web.Response:
@@ -337,20 +351,25 @@ class CyberSecWebServer:
         skills = body.get("skills")
         muted = body.get("muted_companies")
         prefer_intern = body.get("prefer_internship")
+        max_exp = body.get("max_exp_years")
 
         if isinstance(skills, str):
             skills = [s.strip() for s in skills.split(",") if s.strip()]
         if isinstance(muted, str):
             muted = [m.strip() for m in muted.split(",") if m.strip()]
 
-        def _update_and_rescore() -> dict[str, Any]:
-            prof = self.db.update_user_profile(skills=skills, muted_companies=muted, prefer_internship=prefer_intern)
-            rescored = self.db.rescore_all_jobs()
-            return {"profile": prof, "rescored": rescored}
-
-        result = await self.writer.execute(_update_and_rescore)
+        prof = await self.writer.execute(
+            lambda: self.db.update_user_profile(
+                skills=skills,
+                muted_companies=muted,
+                prefer_internship=prefer_intern,
+                max_exp_years=float(max_exp) if max_exp is not None else None,
+                rescore=False,
+            )
+        )
         _stats_cache.clear()
-        return web.json_response(result)
+        asyncio.create_task(self._trigger_background_rescore())
+        return web.json_response({"profile": prof, "rescore": "queued"})
 
     async def handle_api_mute_company(self, request: web.Request) -> web.Response:
         try:
@@ -361,14 +380,10 @@ class CyberSecWebServer:
         if not company:
             return web.json_response({"error": "company is required"}, status=400)
 
-        def _mute() -> dict[str, Any]:
-            prof = self.db.mute_company(company)
-            rescored = self.db.rescore_all_jobs()
-            return {"profile": prof, "rescored": rescored, "muted": company}
-
-        res = await self.writer.execute(_mute)
+        prof = await self.writer.execute(lambda: self.db.mute_company(company, rescore=False))
         _stats_cache.clear()
-        return web.json_response(res)
+        asyncio.create_task(self._trigger_background_rescore())
+        return web.json_response({"profile": prof, "rescore": "queued", "muted": company})
 
     # ========== Stats & Telemetry ==========
     async def handle_api_stats(self, request: web.Request) -> web.Response:
@@ -380,6 +395,7 @@ class CyberSecWebServer:
             data = {
                 **stats,
                 "is_scraping": self.is_scraping,
+                "is_rescoring": self.is_rescoring,
                 "last_scrape_summary": self.last_scrape_stats,
                 "scheduler": self.runtime.get_status(),
                 "job_history": history,
@@ -402,6 +418,7 @@ class CyberSecWebServer:
             "status": "operational",
             "is_scraping": self.is_scraping,
             "is_verifying": self.is_verifying,
+            "is_rescoring": self.is_rescoring,
             "active_scrape_run_id": self.active_scrape_run_id,
             "last_scrape_at": self.last_scrape_at,
             "scheduler": self.runtime.get_status(),
@@ -411,9 +428,13 @@ class CyberSecWebServer:
         })
 
     async def handle_api_anomalies(self, request: web.Request) -> web.Response:
-        runs = await asyncio.to_thread(self.db.get_scrape_history, 200)
+        runs = await asyncio.to_thread(self.db.get_scrape_history, 250)
         anomalies = detect_scrape_anomalies(runs)
         return web.json_response({"anomalies": anomalies, "count": len(anomalies)})
+
+    async def handle_api_dead_slugs(self, request: web.Request) -> web.Response:
+        dead = await asyncio.to_thread(self.db.get_dead_slugs, 3)
+        return web.json_response({"dead_slugs": dead, "count": len(dead)})
 
     async def handle_api_company_categories(self, request: web.Request) -> web.Response:
         stats = await asyncio.to_thread(self.db.get_detailed_stats)
@@ -586,7 +607,7 @@ class CyberSecWebServer:
             headers={"Content-Disposition": "attachment; filename=cybersec_jobs.csv"},
         )
 
-    # ========== Lightweight Link Validation & Scrape Trigger ==========
+    # ========== Lightweight Link Validation & Dual-Lane Scrape Trigger ==========
     async def handle_api_verify_all_links(self, request: web.Request) -> web.Response:
         if self._verify_lock.locked() or self.is_verifying:
             return web.json_response({"status": "busy", "message": "Link verification already in progress"}, status=409)
@@ -612,8 +633,6 @@ class CyberSecWebServer:
         routes = generate_application_routes(title, company, url)
         target_url = routes["direct_url"]
 
-        import aiohttp
-
         verifier = SmartLinkVerifier(concurrency=2, timeout_seconds=6.0)
         async with aiohttp.ClientSession() as session:
             res = await verifier.verify_single(session, "adhoc", target_url)
@@ -627,46 +646,58 @@ class CyberSecWebServer:
         })
 
     async def handle_api_scrape(self, request: web.Request) -> web.Response:
+        lane = request.query.get("lane", "all").strip()
+        if lane not in {"all", "fast", "slow"}:
+            lane = "all"
         if self._scrape_lock.locked() or self.is_scraping:
             return web.json_response(
                 {"status": "busy", "run_id": self.active_scrape_run_id, "message": "A scrape cycle is already active."},
                 status=409,
             )
         run_id = new_run_id()
-        asyncio.create_task(self._execute_scrape(run_id=run_id))
+        asyncio.create_task(self._execute_scrape(run_id=run_id, lane=lane))
         return web.json_response({
             "status": "initiated",
+            "lane": lane,
             "run_id": run_id,
-            "message": "Scrape cycle started asynchronously.",
+            "message": f"Scrape cycle ({lane}) started asynchronously.",
         })
 
-    async def _execute_scrape(self, run_id: str | None = None) -> None:
-        if self._scrape_lock.locked():
+    async def _execute_scrape(self, run_id: str | None = None, lane: str = "all") -> None:
+        lock = self._slow_lock if lane == "slow" else self._scrape_lock
+        if lock.locked():
             return
-        async with self._scrape_lock:
-            self.is_scraping = True
-            self.active_scrape_run_id = run_id or new_run_id()
+        async with lock:
+            if lane != "slow":
+                self.is_scraping = True
+                self.active_scrape_run_id = run_id or new_run_id()
             _stats_cache.clear()
             _sources_cache.clear()
             _history_cache.clear()
 
             jobs_before = (await asyncio.to_thread(self.db.get_stats)).get("total", 0)
-            await self._broadcast_ws("scrape_started", {"message": "Scrape cycle started", "run_id": self.active_scrape_run_id})
+            await self._broadcast_ws("scrape_started", {"message": f"Scrape ({lane}) started", "run_id": self.active_scrape_run_id})
 
             keywords: list[str] = []
             try:
                 async with ScraperEngine(self.config_path, self.db, writer=self.writer) as scraper:
                     keywords = list(scraper.keywords)
-                    counts = await scraper.scrape_all()
+                    if lane == "fast":
+                        counts = await scraper.scrape_fast_lane()
+                    elif lane == "slow":
+                        counts = await scraper.scrape_slow_lane()
+                    else:
+                        counts = await scraper.scrape_all()
                     self.last_scrape_stats = counts
                     self.last_scrape_at = datetime.now(timezone.utc).isoformat()
             except Exception as e:
-                logger.error(f"Error during scrape: {e}")
+                logger.error(f"Error during {lane} scrape: {e}")
                 self.last_scrape_stats = {"error": str(e)}
             finally:
                 await self.runtime.run_post_scrape_pipeline(keywords=keywords)
-                self.is_scraping = False
-                self.active_scrape_run_id = None
+                if lane != "slow":
+                    self.is_scraping = False
+                    self.active_scrape_run_id = None
                 _stats_cache.clear()
                 _sources_cache.clear()
                 _history_cache.clear()
@@ -675,6 +706,7 @@ class CyberSecWebServer:
             jobs_after = (await asyncio.to_thread(self.db.get_stats)).get("total", 0)
             new_count = max(0, jobs_after - jobs_before)
             await self._broadcast_ws("scrape_complete", {
+                "lane": lane,
                 "new_jobs": new_count,
                 "total": jobs_after,
                 "sources": self.last_scrape_stats,

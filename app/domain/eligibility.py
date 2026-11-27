@@ -1,9 +1,10 @@
-"""Two-axis upstream CyberSec relevance and personal eligibility gate."""
+"""Two-axis upstream CyberSec relevance and personal eligibility gate with canonical company muting."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
+from app.domain.entity_resolution import normalize_company_slug
 from app.domain.normalization import is_strictly_cyber_job
 
 US_CLEARANCE_RE = re.compile(
@@ -24,21 +25,41 @@ class EligibilityResult:
     reason: str = ""
 
 
+def is_company_muted(company: str | None, muted_companies: set[str] | list[str] | None) -> bool:
+    """Match muted companies canonically (e.g. muting 'Infosys' blocks 'Infosys Limited' & 'Infosys BPM')."""
+    if not muted_companies or not company:
+        return False
+    comp_low = company.lower().strip()
+    comp_slug = normalize_company_slug(company)
+    for raw_m in muted_companies:
+        m = (raw_m or "").strip()
+        if not m:
+            continue
+        m_low = m.lower()
+        m_slug = normalize_company_slug(m)
+        if m_slug != "unknown" and (comp_slug == m_slug or comp_slug.startswith(f"{m_slug} ") or m_slug in comp_slug.split()):
+            return True
+        if m_low in comp_low:
+            return True
+    return False
+
+
 def evaluate_eligibility(
     title: str,
     company: str,
     description: str = "",
     min_exp_years: float | None = None,
-    muted_companies: set[str] | None = None,
+    muted_companies: set[str] | list[str] | None = None,
+    max_exp_years: float = 2.5,
 ) -> EligibilityResult:
     """
     Evaluate whether a cyber listing passes personal eligibility rules:
-    - Not a muted company
-    - Does not require US federal clearance / citizenship lock
-    - Does not require > 2.5 YOE or Senior/Director title
+    - Not canonically muted company
+    - Strictly within cybersecurity technical scope
+    - No US federal clearance / citizenship lock
+    - Does not require > max_exp_years or Senior/Director title
     """
-    comp_low = (company or "").lower().strip()
-    if muted_companies and any(m in comp_low for m in muted_companies if m):
+    if is_company_muted(company, muted_companies):
         return EligibilityResult(False, f"Muted company: {company}")
 
     t = title or ""
@@ -53,7 +74,7 @@ def evaluate_eligibility(
     if SENIOR_ROLE_RE.search(t):
         return EligibilityResult(False, "Senior/Lead/Executive title")
 
-    if min_exp_years is not None and min_exp_years > 2.5:
+    if min_exp_years is not None and min_exp_years > max_exp_years:
         return EligibilityResult(False, f"Requires {min_exp_years:g}+ YOE")
 
     return EligibilityResult(True, "")

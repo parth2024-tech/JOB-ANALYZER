@@ -297,11 +297,28 @@ def _migration_004_profile_materialized_match_and_triage(conn: sqlite3.Connectio
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_triage ON jobs(triage_status, snoozed_until)")
 
 
+def _migration_005_jd_fsm_and_triage_sync(conn: sqlite3.Connection) -> None:
+    """Add JDEnricher finite-state columns, canonical company slug, and profile max_exp_years."""
+    _add_column_if_missing(conn, "jobs", "jd_status", "TEXT NOT NULL DEFAULT 'pending'")
+    _add_column_if_missing(conn, "jobs", "jd_retry_count", "INTEGER NOT NULL DEFAULT 0")
+    _add_column_if_missing(conn, "jobs", "jd_next_retry_at", "TEXT DEFAULT ''")
+    _add_column_if_missing(conn, "jobs", "canonical_company", "TEXT DEFAULT ''")
+    _add_column_if_missing(conn, "user_profile", "max_exp_years", "REAL NOT NULL DEFAULT 2.5")
+
+    conn.execute(
+        "UPDATE jobs SET jd_status = 'native' WHERE jd_status = 'pending' AND (jd_enriched = 1 OR LENGTH(COALESCE(description, '')) >= 300)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_jd_fsm ON jobs(status, eligibility_passed, jd_status, jd_next_retry_at)"
+    )
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_baseline", _migration_001_baseline),
     (2, "002_canonical_lifecycle", _migration_002_canonical_lifecycle),
     (3, "003_outbox_and_fts_decoupling", _migration_003_outbox_and_fts_decoupling),
     (4, "004_profile_materialized_match_and_triage", _migration_004_profile_materialized_match_and_triage),
+    (5, "005_jd_fsm_and_triage_sync", _migration_005_jd_fsm_and_triage_sync),
 ]
 
 

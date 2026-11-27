@@ -10,10 +10,10 @@ test:
     {{pytest}} tests/ -v
 
 lint:
-    ruff check app/ tests/ database.py scraper.py web_server.py notifier.py main.py
+    ruff check app/ tests/ scraper.py web_server.py notifier.py main.py
 
 typecheck:
-    mypy app/ database.py scraper.py web_server.py notifier.py main.py
+    mypy app/ scraper.py web_server.py notifier.py main.py
 
 security:
     gitleaks protect --staged --no-banner || gitleaks detect --no-git --no-banner
@@ -32,3 +32,9 @@ web port="8080" host="0.0.0.0":
 
 run:
     {{python}} main.py --test
+
+audit-yield:
+    {{python}} -m app.services.yield_audit --config config.yaml
+
+record-fixtures:
+    {{python}} -m app.services.fixture_recorder

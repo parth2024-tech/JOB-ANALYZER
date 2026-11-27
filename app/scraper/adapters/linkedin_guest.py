@@ -8,12 +8,12 @@ from typing import Any
 from bs4 import BeautifulSoup
 
 from app.core.telemetry import log_structured
+from app.domain.models import JobEntry
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry
 
 
 class LinkedInGuestAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="linkedin_guest", authoritative=False, supports_conditional_http=False)
+    metadata = AdapterMetadata(family="linkedin_guest", authoritative=False, supports_conditional_http=False, lane="slow")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> list[tuple[str, bool]]:
         base_url = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"

@@ -6,7 +6,8 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from app.db.migrations import apply_migrations, check_fts_integrity, rebuild_fts
+from app.db.fts_manager import FTSManager
+from app.db.migrations import apply_migrations
 
 
 class DBConnectionManager:
@@ -29,9 +30,6 @@ class DBConnectionManager:
                 conn.execute("PRAGMA cache_size=10000")
                 conn.execute("PRAGMA foreign_keys=ON")
                 apply_migrations(conn)
-                if not check_fts_integrity(conn):
-                    rebuild_fts(conn)
-                    conn.commit()
             finally:
                 conn.close()
 
@@ -65,8 +63,16 @@ class DBConnectionManager:
                 conn.close()
 
     def verify_or_rebuild_fts(self) -> bool:
-        """Check FTS parity and rebuild only if out of sync; returns True if healthy or rebuilt."""
+        """Startup parity check: verify jobs <-> jobs_fts count + integrity, rebuild if drifted."""
         with self.write_conn() as conn:
-            if not check_fts_integrity(conn):
-                rebuild_fts(conn)
-            return True
+            return FTSManager.verify_or_rebuild(conn)
+
+    def checkpoint_and_vacuum(self) -> None:
+        """Truncate WAL file cleanly and reclaim freed pages."""
+        with self._write_lock:
+            conn = sqlite3.connect(self.db_path, timeout=20)
+            try:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                conn.execute("PRAGMA incremental_vacuum")
+            finally:
+                conn.close()

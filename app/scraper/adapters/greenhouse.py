@@ -1,18 +1,25 @@
-"""Greenhouse ATS JSON board adapter."""
+"""Greenhouse ATS JSON board adapter with ?content=true native full-JD extraction."""
 from __future__ import annotations
 
 import json
 from typing import Any
 
+from bs4 import BeautifulSoup
+
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
 
 
 class GreenhouseAdapter(BaseAdapter):
-    metadata = AdapterMetadata(family="greenhouse", authoritative=True, supports_conditional_http=True)
+    metadata = AdapterMetadata(family="greenhouse", authoritative=True, supports_conditional_http=True, lane="fast")
 
     async def fetch_raw(self, src: SourceConfig, fetch_fn: FetchCallable, **kwargs: Any) -> str | None:
-        return await fetch_fn(src.url, use_conditional=True)
+        url = src.url
+        if "content=true" not in url:
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}content=true"
+        return await fetch_fn(url, use_conditional=True)
 
     def parse(self, raw_payload: Any, src: SourceConfig) -> tuple[list[JobEntry], int]:
         if not raw_payload:
@@ -31,7 +38,9 @@ class GreenhouseAdapter(BaseAdapter):
             if not isinstance(jd, dict):
                 continue
             title = jd.get("title", "")
-            if not is_strictly_cyber_job(title):
+            raw_html = str(jd.get("content", jd.get("description", "")) or "")
+            desc_text = BeautifulSoup(raw_html, "html.parser").get_text(separator="\n", strip=True)[:5000] if "<" in raw_html else raw_html[:5000]
+            if not is_strictly_cyber_job(title, desc_text):
                 continue
             loc_data = jd.get("location")
             location = loc_data.get("name", "Remote") if isinstance(loc_data, dict) else (loc_data or "Remote")
@@ -50,7 +59,7 @@ class GreenhouseAdapter(BaseAdapter):
                     remote=remote,
                     job_type="",
                     domain_tags=[],
-                    description=str(jd.get("content", jd.get("description", "")))[:5000],
+                    description=desc_text,
                     apply_url=jd.get("absolute_url", jd.get("apply_url", "")),
                     posted_date=jd.get("updated_at", jd.get("created_at", "")),
                     ats_provider="Greenhouse",

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -337,3 +339,110 @@ class TelemetryRepository:
                 "days": days,
                 "active_subscriptions_count": active_subs,
             }
+
+    def get_dead_slugs(self, min_404_streak: int = 3) -> list[dict[str, Any]]:
+        """Identify configured sources with consecutive 404/410 or dead streaks for config.yaml hygiene."""
+        with self.cm.read_conn() as conn:
+            rows = conn.execute(
+                "SELECT source, status, http_status, total_fetched, error, run_at FROM scrape_runs ORDER BY id DESC LIMIT 1500"
+            ).fetchall()
+        by_src: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in rows:
+            by_src[r["source"]].append(dict(r))
+
+        dead: list[dict[str, Any]] = []
+        for src, runs in by_src.items():
+            streak_404 = 0
+            streak_zero = 0
+            for r in runs:
+                if r.get("http_status") in (404, 410):
+                    streak_404 += 1
+                else:
+                    break
+            for r in runs:
+                if (r.get("total_fetched") or 0) == 0 and r.get("status") != "304":
+                    streak_zero += 1
+                else:
+                    break
+            if streak_404 >= min_404_streak or streak_zero >= (min_404_streak * 2):
+                dead.append({
+                    "source": src,
+                    "streak_404": streak_404,
+                    "streak_zero": streak_zero,
+                    "last_run_at": runs[0]["run_at"],
+                    "last_error": runs[0].get("error", ""),
+                })
+        return sorted(dead, key=lambda x: (-x["streak_404"], -x["streak_zero"]))
+
+
+@dataclass
+class SourceHealth:
+    """Track health metrics for a source."""
+
+    name: str
+    total_runs: int = 0
+    successful_runs: int = 0
+    failed_runs: int = 0
+    total_jobs_found: int = 0
+    total_new_jobs: int = 0
+    last_run_at: str = ""
+    last_success_at: str = ""
+    last_error: str = ""
+    consecutive_failures: int = 0
+    avg_latency_ms: float = 0.0
+
+    @property
+    def success_rate(self) -> float:
+        return 1.0 if self.total_runs == 0 else self.successful_runs / self.total_runs
+
+    @property
+    def is_healthy(self) -> bool:
+        if self.total_runs < 3:
+            return True
+        return self.success_rate >= 0.5 and self.consecutive_failures < 3
+
+
+class SourceHealthTracker:
+    """Track and report health of all sources."""
+
+    def __init__(self, db: Any):
+        self.db = db
+        self._health: dict[str, SourceHealth] = {}
+
+    def record_run(self, source_name: str, success: bool, jobs_found: int, new_jobs: int, latency_ms: float, error: str = "") -> None:
+        h = self._health.setdefault(source_name, SourceHealth(name=source_name))
+        h.total_runs += 1
+        h.total_jobs_found += jobs_found
+        h.total_new_jobs += new_jobs
+        h.last_run_at = datetime.now(timezone.utc).isoformat()
+        if success:
+            h.successful_runs += 1
+            h.last_success_at = h.last_run_at
+            h.consecutive_failures = 0
+            h.last_error = ""
+        else:
+            h.failed_runs += 1
+            h.consecutive_failures += 1
+            h.last_error = error
+        h.avg_latency_ms = (h.avg_latency_ms * (h.total_runs - 1) + latency_ms) / h.total_runs
+
+    def get_health_report(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": h.name,
+                "total_runs": h.total_runs,
+                "success_rate": round(h.success_rate * 100, 1),
+                "total_jobs_found": h.total_jobs_found,
+                "total_new_jobs": h.total_new_jobs,
+                "last_run_at": h.last_run_at,
+                "last_success_at": h.last_success_at,
+                "consecutive_failures": h.consecutive_failures,
+                "avg_latency_ms": round(h.avg_latency_ms, 1),
+                "is_healthy": h.is_healthy,
+                "last_error": h.last_error,
+            }
+            for h in sorted(self._health.values(), key=lambda x: -x.total_runs)
+        ]
+
+    def get_unhealthy_sources(self) -> list[str]:
+        return [h.name for h in self._health.values() if not h.is_healthy]

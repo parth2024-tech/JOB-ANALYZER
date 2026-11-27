@@ -7,8 +7,9 @@ from typing import Any
 
 from bs4 import BeautifulSoup
 
+from app.domain.models import JobEntry
+from app.domain.normalization import is_strictly_cyber_job
 from app.scraper.base import AdapterMetadata, BaseAdapter, FetchCallable, SourceConfig
-from database import JobEntry, is_strictly_cyber_job
 
 
 class RemotiveAdapter(BaseAdapter):
@@ -111,4 +112,4 @@ class RemotiveAdapter(BaseAdapter):
                     skills_required=json.dumps(raw_tags[:8]) if raw_tags else "[]",
                 )
             )
-        return entries, total
+        return entries, len(jobs_list)

@@ -1,13 +1,23 @@
-"""Abstract adapter contract and shared configuration types."""
+"""Abstract adapter contract, three-state crawl outcome, and shared configuration types."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from enum import Enum
+from typing import Any
 
-from database import JobEntry
+from app.domain.models import JobEntry
 
 FetchCallable = Callable[..., Awaitable[str | None]]
+
+
+class CrawlOutcome(str, Enum):
+    """Exact outcome semantics for authoritative lifecycle miss-tracking."""
+
+    COMPLETE_VALID = "complete_valid"
+    UNCHANGED_304 = "unchanged_304"
+    DEGRADED_OR_BLOCKED = "degraded_or_blocked"
 
 
 @dataclass
@@ -22,6 +32,7 @@ class AdapterMetadata:
     family: str
     authoritative: bool = False
     supports_conditional_http: bool = True
+    lane: str = "fast"  # "fast" | "slow"
 
 
 class BaseAdapter(ABC):
