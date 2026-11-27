@@ -284,6 +284,25 @@ sources:
       url: "https://wellfound.com/role/l/software-engineer/india"
       type: "wellfound_seo"
 
+  gradcracker_sources:
+    - name: "Gradcracker Cyber Security Placements & Internships"
+      url: "https://www.gradcracker.com/search/computing-technology/work-placements-internships?query=cyber+security"
+      type: "gradcracker"
+    - name: "Gradcracker Computing & Tech Work Placements"
+      url: "https://www.gradcracker.com/search/computing-technology/work-placements-internships"
+      type: "gradcracker"
+    - name: "Gradcracker Cyber Security Graduate Jobs"
+      url: "https://www.gradcracker.com/search/computing-technology/graduate-jobs?query=cyber+security"
+      type: "gradcracker"
+
+  euraxess_sources:
+    - name: "Euraxess Computer Science Research Opportunities"
+      url: "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=job_research_field%3A183"
+      type: "euraxess"
+    - name: "Euraxess R1 Early Stage Research & Internships"
+      url: "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=job_research_field%3A183&f%5B1%5D=job_research_profile%3A447"
+      type: "euraxess"
+
 keywords:
   domains:
     - "offensive"

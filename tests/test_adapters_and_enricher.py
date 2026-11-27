@@ -11,8 +11,10 @@ from app.domain.models import JobEntry
 from app.scraper.adapters import (
     AshbyAdapter,
     BambooHRAdapter,
+    EuraxessAdapter,
     GitHubApiDirAdapter,
     GitHubMarkdownAdapter,
+    GradcrackerAdapter,
     GreenhouseAdapter,
     InternshalaAdapter,
     JsonApiAdapter,
@@ -85,6 +87,37 @@ def test_real_captured_fixtures_replay():
     # Workable & NaukriPlaywright graceful handling on malformed/empty payloads
     assert WorkableAdapter().parse("{bad json", SourceConfig("Acme", "acme", "workable")) == ([], 0)
     assert NaukriPlaywrightAdapter().parse(None, SourceConfig("Naukri", "https://naukri.com", "playwright")) == ([], 0)
+
+    # Gradcracker HTML parsing
+    gc_html = """
+    <div>
+      <a href="/hub/1481/cisco/work-placement-internship/83710/software-engineer-intern">
+        Software Engineer - Intern
+      </a>
+      <p>Cyber security, Python, Linux work placement.</p>
+      <a href="/hub/833/graphcore/graduate-job/86691/compiler-engineer">
+        Graduate Compiler Engineer
+      </a>
+    </div>
+    """
+    entries_gc, total_gc = GradcrackerAdapter().parse(gc_html, SourceConfig("Gradcracker", "https://gradcracker.com", "gradcracker"))
+    assert total_gc == 2 and len(entries_gc) == 2
+    assert entries_gc[0].company == "Cisco" and entries_gc[0].job_type == "internship"
+    assert entries_gc[1].company == "Graphcore" and entries_gc[1].job_type == "full-time"
+
+    # Euraxess HTML parsing
+    eu_html = """
+    <article>
+      <h3><a href="/jobs/481871">Master's Internship in Cryptographic Protocols and Cyber Security</a></h3>
+      <div class="organisation">INRIA Research Lab</div>
+      <p>Research fellowship on post-quantum cryptography.</p>
+    </article>
+    """
+    entries_eu, total_eu = EuraxessAdapter().parse(eu_html, SourceConfig("Euraxess", "https://euraxess.ec.europa.eu", "euraxess"))
+    assert total_eu == 1 and len(entries_eu) == 1
+    assert entries_eu[0].company == "INRIA Research Lab"
+    assert entries_eu[0].job_type == "internship"
+    assert entries_eu[0].id == "euraxess_481871"
 
 
 def test_soft_block_detection_including_linkedin_empty_throttle_shell():

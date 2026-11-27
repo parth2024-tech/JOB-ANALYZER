@@ -71,6 +71,10 @@ def _collect_sources(engine: ScraperEngine) -> list[tuple[str, BaseAdapter, Sour
         items.append(("remotive", engine._remotive, SourceConfig(**s)))
     for s in cfg.get("remoteok_sources", []):
         items.append(("remoteok", engine._remoteok, SourceConfig(**s)))
+    for s in cfg.get("gradcracker_sources", []):
+        items.append(("gradcracker", engine._gradcracker, SourceConfig(**s)))
+    for s in cfg.get("euraxess_sources", []):
+        items.append(("euraxess", engine._euraxess, SourceConfig(**s)))
     for s in cfg.get("internshala_sources", []):
         items.append(("internshala_ajax", engine._internshala, SourceConfig(**s)))
     for s in cfg.get("wellfound_sources", []):

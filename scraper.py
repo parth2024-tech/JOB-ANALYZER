@@ -16,8 +16,10 @@ from app.domain.models import JobEntry
 from app.scraper.adapters import (
     AshbyAdapter,
     BambooHRAdapter,
+    EuraxessAdapter,
     GitHubApiDirAdapter,
     GitHubMarkdownAdapter,
+    GradcrackerAdapter,
     GreenhouseAdapter,
     InternshalaAdapter,
     JsonApiAdapter,
@@ -81,6 +83,8 @@ class ScraperEngine:
         self._remoteok = RemoteOKAdapter()
         self._internshala = InternshalaAdapter()
         self._wellfound = WellfoundAdapter()
+        self._gradcracker = GradcrackerAdapter()
+        self._euraxess = EuraxessAdapter()
 
     def _load_config(self, path: str) -> dict[str, Any]:
         with open(path, encoding="utf-8") as f:
@@ -229,6 +233,10 @@ class ScraperEngine:
                 tasks.append(self._run_source(self.scrape_remotive, SourceConfig(**src), run_id=run_id, timeout=25.0))
             for src in sources_cfg.get("remoteok_sources", []):
                 tasks.append(self._run_source(self.scrape_remoteok, SourceConfig(**src), run_id=run_id, timeout=25.0))
+            for src in sources_cfg.get("gradcracker_sources", []):
+                tasks.append(self._run_source(self.scrape_gradcracker, SourceConfig(**src), run_id=run_id, timeout=30.0))
+            for src in sources_cfg.get("euraxess_sources", []):
+                tasks.append(self._run_source(self.scrape_euraxess, SourceConfig(**src), run_id=run_id, timeout=30.0))
         elif lane == "slow":
             for src in sources_cfg.get("workday_boards", []):
                 cluster = src.get("cluster", "wd5")
@@ -381,3 +389,9 @@ class ScraperEngine:
 
     async def scrape_wellfound_seo(self, src: SourceConfig) -> tuple[int, int]:
         return await self._execute_adapter(self._wellfound, src)
+
+    async def scrape_gradcracker(self, src: SourceConfig) -> tuple[int, int]:
+        return await self._execute_adapter(self._gradcracker, src)
+
+    async def scrape_euraxess(self, src: SourceConfig) -> tuple[int, int]:
+        return await self._execute_adapter(self._euraxess, src)
