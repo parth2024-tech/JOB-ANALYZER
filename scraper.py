@@ -1,9 +1,10 @@
-"""Orchestrator delegating source ingestion to isolated adapter plugins with traffic control."""
+"""Orchestrator delegating source ingestion to 18 isolated adapter plugins with TieredHttpClient."""
 from __future__ import annotations
 
 import asyncio
-import random
+import contextvars
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import aiohttp
@@ -31,31 +32,35 @@ from app.scraper.adapters import (
     WorkdayAdapter,
 )
 from app.scraper.base import BaseAdapter, SourceConfig
+from app.scraper.client import USER_AGENTS, FetchResult, TieredHttpClient
 from app.scraper.traffic import CircuitBreakerRegistry, DomainTrafficController
 from database import JobDatabase, JobEntry, SourceHealthTracker
 
-USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15",
-]
+
+@dataclass
+class _FetchOutcome:
+    not_modified: bool = False
+    soft_blocked: bool = False
+    soft_block_reason: str = ""
+    http_status: int = 200
+
+
+_OUTCOME_VAR: contextvars.ContextVar[_FetchOutcome | None] = contextvars.ContextVar("scrape_fetch_outcome", default=None)
 
 
 class ScraperEngine:
     def __init__(self, config_path: str = "config.yaml", db: JobDatabase | None = None, writer: Any = None):
         self.config = self._load_config(config_path)
         self.db = db or JobDatabase()
-        self.writer = writer  # Optional AsyncDBWriter for serialized writes
+        self.writer = writer
         self.session: aiohttp.ClientSession | None = None
+        self.client: TieredHttpClient | None = None
         self.keywords = self.config.get("keywords", {}).get("domains", [])
         self._sem = asyncio.Semaphore(8)
         self.traffic = DomainTrafficController(default_concurrency=4)
         self.breakers = CircuitBreakerRegistry(failure_threshold=3, base_cooldown_seconds=60.0)
         self._health_tracker = SourceHealthTracker(self.db)
 
-        # Adapter instances
         self._rss = RSSAdapter()
         self._gh_dir = GitHubApiDirAdapter()
         self._gh_md = GitHubMarkdownAdapter()
@@ -80,22 +85,30 @@ class ScraperEngine:
             return yaml.safe_load(f) or {}
 
     async def __aenter__(self):
-        # Enforce TLS verification cleanly (never disable ssl verification globally)
         connector = aiohttp.TCPConnector(ssl=True, limit=24, limit_per_host=4)
         timeout = aiohttp.ClientTimeout(total=20)
         self.session = aiohttp.ClientSession(
             connector=connector,
             timeout=timeout,
-            headers={"User-Agent": random.choice(USER_AGENTS)},
+            headers={"User-Agent": USER_AGENTS[0]},
             max_field_size=65536,
             max_line_size=65536,
         )
+        self.client = TieredHttpClient(self.traffic, session=self.session)
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
+        if self.client:
+            await self.client.close()
+            self.client = None
         if self.session:
             await self.session.close()
             self.session = None
+
+    def _ensure_client(self) -> TieredHttpClient:
+        if self.client is None or self.client.session is not self.session:
+            self.client = TieredHttpClient(self.traffic, session=self.session)
+        return self.client
 
     async def _db_write(self, fn):
         if self.writer is not None:
@@ -109,66 +122,70 @@ class ScraperEngine:
         extra_headers: dict[str, str] | None = None,
         use_conditional: bool = False,
     ) -> str | None:
-        """Fetch URL with per-domain pacing, conditional HTTP cache, and backoff retries."""
-        sem, _ = await self.traffic.acquire(url)
-        try:
-            cond_headers: dict[str, str] = {}
-            if use_conditional:
-                cached = await asyncio.to_thread(self.db.get_http_cache, url)
-                if cached:
-                    if cached.get("etag"):
-                        cond_headers["If-None-Match"] = cached["etag"]
-                    if cached.get("last_modified"):
-                        cond_headers["If-Modified-Since"] = cached["last_modified"]
+        """Fetch URL using TieredHttpClient with conditional HTTP caching & soft-block detection."""
+        cond_headers: dict[str, str] = {}
+        if use_conditional:
+            cached = await asyncio.to_thread(self.db.get_http_cache, url)
+            if cached:
+                if cached.get("etag"):
+                    cond_headers["If-None-Match"] = cached["etag"]
+                if cached.get("last_modified"):
+                    cond_headers["If-Modified-Since"] = cached["last_modified"]
 
-            for attempt in range(retries):
-                try:
-                    hdrs = {"User-Agent": random.choice(USER_AGENTS), **cond_headers}
-                    if extra_headers:
-                        hdrs.update(extra_headers)
-                    async with self.session.get(url, headers=hdrs, allow_redirects=True) as resp:
-                        if resp.status == 304:
-                            return None  # Unchanged since last fetch
-                        if resp.status == 200:
-                            text = await resp.text(errors="replace")
-                            if use_conditional and hasattr(resp, "headers") and resp.headers:
-                                etag = resp.headers.get("ETag", "")
-                                lm = resp.headers.get("Last-Modified", "")
-                                if etag or lm:
-                                    await self._db_write(lambda: self.db.set_http_cache(url, etag=etag, last_modified=lm))
-                            return text
-                        if resp.status == 429:
-                            retry_after = int(resp.headers.get("Retry-After", 5))
-                            await asyncio.sleep(min(retry_after, 30))
-                        elif resp.status in (403, 404, 410):
-                            return None
-                except asyncio.TimeoutError:
-                    pass
-                except Exception:
-                    pass
-                if attempt < retries - 1:
-                    await asyncio.sleep(2**attempt)
-        finally:
-            sem.release()
-        return None
+        client = self._ensure_client()
+        result: FetchResult = await client.fetch(
+            url,
+            retries=retries,
+            extra_headers=extra_headers,
+            cond_headers=cond_headers or None,
+        )
+
+        outcome = _OUTCOME_VAR.get()
+        if outcome is not None:
+            if result.status:
+                outcome.http_status = result.status
+            if result.not_modified:
+                outcome.not_modified = True
+            if result.soft_blocked:
+                outcome.soft_blocked = True
+                outcome.soft_block_reason = result.soft_block_reason
+
+        if result.text and use_conditional and (result.etag or result.last_modified):
+            await self._db_write(
+                lambda: self.db.set_http_cache(url, etag=result.etag, last_modified=result.last_modified)
+            )
+        return result.text
 
     async def _execute_adapter(self, adapter: BaseAdapter, src: SourceConfig, **kwargs: Any) -> tuple[int, int]:
         if self.breakers.is_open(src.name):
             log_structured("info", "circuit_breaker_skipped", source=src.name)
             return 0, 0
 
-        raw = await asyncio.wait_for(adapter.fetch_raw(src, self.fetch, **kwargs), timeout=45.0)
-        if not raw:
-            return 0, 0
-        entries, total = adapter.parse(raw, src)
-        if not entries:
-            return 0, total
+        outcome = _FetchOutcome()
+        token = _OUTCOME_VAR.set(outcome)
+        fetch_timeout = 110.0 if adapter.metadata.family in {"linkedin_guest", "playwright"} else 45.0
+        try:
+            raw = await asyncio.wait_for(adapter.fetch_raw(src, self.fetch, **kwargs), timeout=fetch_timeout)
+            if outcome.soft_blocked:
+                raise RuntimeError(f"Soft-blocked ({outcome.soft_block_reason})")
+            if not raw:
+                return 0, 0
+            entries, total = adapter.parse(raw, src)
+            if not entries:
+                return 0, total
 
-        new_count = await self._db_write(lambda: self.db.insert_jobs_batch(entries, self.keywords))
-        if adapter.metadata.authoritative and total > 0:
-            seen_ids = {e.id for e in entries}
-            await self._db_write(lambda: self.db.mark_source_misses(src.name, seen_ids))
-        return new_count, total
+            new_count = await self._db_write(lambda: self.db.insert_jobs_batch(entries, self.keywords))
+            healthy_full_crawl = not outcome.not_modified and not outcome.soft_blocked and total > 0
+            if adapter.metadata.authoritative and healthy_full_crawl:
+                seen_ids = {e.id for e in entries}
+                await self._db_write(
+                    lambda: self.db.mark_source_misses(
+                        src.name, seen_ids, healthy_full_crawl=healthy_full_crawl
+                    )
+                )
+            return new_count, total
+        finally:
+            _OUTCOME_VAR.reset(token)
 
     async def scrape_all(self) -> dict[str, int]:
         """Run all configured adapter plugins concurrently with fault isolation."""
@@ -228,7 +245,7 @@ class ScraperEngine:
         error = ""
         set_correlation_context(adapter=src.name)
         try:
-            result = await asyncio.wait_for(method(src), timeout=50.0)
+            result = await asyncio.wait_for(method(src), timeout=120.0)
             if isinstance(result, tuple):
                 new_jobs, total_fetched = result
             else:
@@ -250,7 +267,7 @@ class ScraperEngine:
             self._health_tracker.record_run(src.name, status == "ok", total_fetched, new_jobs, latency_ms, error)
         return {src.name: new_jobs}
 
-    # --- Adapter Delegation Methods (Preserving backward-compatible ScraperEngine API) ---
+    # --- Backward-compatible Adapter Delegation Methods ---
     async def scrape_rss(self, src: SourceConfig) -> tuple[int, int]:
         return await self._execute_adapter(self._rss, src)
 
@@ -316,14 +333,3 @@ class ScraperEngine:
 
     async def scrape_wellfound_seo(self, src: SourceConfig) -> tuple[int, int]:
         return await self._execute_adapter(self._wellfound, src)
-
-
-async def main() -> None:
-    async with ScraperEngine() as scraper:
-        results = await scraper.scrape_all()
-        total_new = sum(results.values())
-        print(f"Total new jobs: {total_new}, stats: {scraper.db.get_stats()}")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

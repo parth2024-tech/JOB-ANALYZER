@@ -114,11 +114,17 @@ def test_lifecycle_miss_transitions_and_application_preservation(temp_db):
     assert temp_db.insert_job(j, ["appsec"]) is True
     assert temp_db.mark_applied("gh_life_1", status="interviewing") is True
 
-    # 1st miss -> stale
-    res1 = temp_db.mark_source_misses("Snyk", set(), expire_after=2)
+    # Empty seen set or unhealthy crawl (304 / soft-block) must NOT mass-expire live jobs
+    guard_res = temp_db.mark_source_misses("Snyk", set(), expire_after=2)
+    assert guard_res == {"stale": 0, "expired": 0}
+    guard_unhealthy = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=False)
+    assert guard_unhealthy == {"stale": 0, "expired": 0}
+
+    # Healthy crawl that saw other jobs -> missing listing transitions stale -> expired
+    res1 = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=True)
     assert res1["stale"] == 1
     # 2nd miss -> expired
-    res2 = temp_db.mark_source_misses("Snyk", set(), expire_after=2)
+    res2 = temp_db.mark_source_misses("Snyk", {"gh_other"}, expire_after=2, healthy_full_crawl=True)
     assert res2["expired"] == 1
 
     # Purge must preserve job referenced in applications (never orphan Kanban tracking)

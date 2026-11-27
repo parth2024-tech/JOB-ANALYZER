@@ -242,10 +242,66 @@ def _migration_003_outbox_and_fts_decoupling(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO jobs_fts(jobs_fts) VALUES('rebuild')")
 
 
+def _migration_004_profile_materialized_match_and_triage(conn: sqlite3.Connection) -> None:
+    import json
+
+    default_skills = json.dumps([
+        "linux", "python", "wireshark", "nmap", "burp suite", "splunk", "owasp",
+        "tcp/ip", "siem", "soc", "kali linux", "iso 27001", "incident response", "git",
+    ])
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            skills_json TEXT NOT NULL,
+            target_locations_json TEXT NOT NULL DEFAULT '["india", "remote"]',
+            min_stipend_inr REAL DEFAULT 0,
+            prefer_internship INTEGER DEFAULT 1,
+            include_global_remote INTEGER DEFAULT 1,
+            muted_companies_json TEXT NOT NULL DEFAULT '[]',
+            updated_at TEXT NOT NULL
+        )
+    """)
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO user_profile (id, skills_json, updated_at)
+        VALUES (1, ?, ?)
+        """,
+        (default_skills, _now_iso()),
+    )
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS canary_alert_log (
+            source TEXT PRIMARY KEY,
+            alerted_at TEXT NOT NULL
+        )
+    """)
+
+    for col, col_def in [
+        ("match_score", "INTEGER DEFAULT 50"),
+        ("matched_skills", "TEXT DEFAULT '[]'"),
+        ("missing_skills", "TEXT DEFAULT '[]'"),
+        ("triage_status", "TEXT DEFAULT 'inbox'"),
+        ("snoozed_until", "TEXT DEFAULT ''"),
+        ("eligibility_passed", "INTEGER DEFAULT 1"),
+        ("eligibility_reason", "TEXT DEFAULT ''"),
+        ("jd_enriched", "INTEGER DEFAULT 0"),
+    ]:
+        _add_column_if_missing(conn, "jobs", col, col_def)
+
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_match_sort ON jobs(status, triage_status, eligibility_passed, match_score DESC, id DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_jobs_salary_sort ON jobs(status, triage_status, eligibility_passed, normalized_monthly_inr DESC, id DESC)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_triage ON jobs(triage_status, snoozed_until)")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "001_baseline", _migration_001_baseline),
     (2, "002_canonical_lifecycle", _migration_002_canonical_lifecycle),
     (3, "003_outbox_and_fts_decoupling", _migration_003_outbox_and_fts_decoupling),
+    (4, "004_profile_materialized_match_and_triage", _migration_004_profile_materialized_match_and_triage),
 ]
 
 
@@ -294,6 +350,35 @@ def sync_fts_for_rowids(conn: sqlite3.Connection, rowids: list[int], is_update: 
     )
 
 
+def fts_delete_row(conn: sqlite3.Connection, rowid: int, title: str, company: str, description: str, location: str) -> None:
+    """Remove an existing external-content row from jobs_fts before updating/deleting it."""
+    conn.execute(
+        "INSERT INTO jobs_fts(jobs_fts, rowid, title, company, description, location) VALUES('delete', ?, ?, ?, ?, ?)",
+        (rowid, title, company, description, location),
+    )
+
+
+def fts_insert_row(conn: sqlite3.Connection, rowid: int, title: str, company: str, description: str, location: str) -> None:
+    """Insert an external-content row into jobs_fts."""
+    conn.execute(
+        "INSERT INTO jobs_fts(rowid, title, company, description, location) VALUES (?, ?, ?, ?, ?)",
+        (rowid, title, company, description, location),
+    )
+
+
 def rebuild_fts(conn: sqlite3.Connection) -> None:
     """Rebuild FTS5 index in one pass after batch deletions or updates."""
     conn.execute("INSERT INTO jobs_fts(jobs_fts) VALUES('rebuild')")
+
+
+def check_fts_integrity(conn: sqlite3.Connection) -> bool:
+    """Verify FTS5 index row count matches jobs table and run FTS5 integrity-check."""
+    try:
+        jobs_cnt = conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+        fts_cnt = conn.execute("SELECT COUNT(*) FROM jobs_fts").fetchone()[0]
+        if jobs_cnt != fts_cnt:
+            return False
+        conn.execute("INSERT INTO jobs_fts(jobs_fts) VALUES('integrity-check')")
+        return True
+    except sqlite3.DatabaseError:
+        return False

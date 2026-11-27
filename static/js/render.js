@@ -1,4 +1,4 @@
-// XSS-safe renderers for Grid cards, Data Table, Kanban board, and Job Detail modal
+// XSS-safe renderers using 100% delegated data-action attributes (zero inline JS handlers)
 import {
   state,
   escapeHtml,
@@ -10,18 +10,12 @@ import {
   showToast,
 } from "./state.js";
 import { apiFetch } from "./api.js";
-import { calculateMatchScore, playCyberSound } from "./toolkit.js";
+import { calculateMatchScore } from "./toolkit.js";
 
 function buildFreshnessTag(j) {
-  if (j.freshness_bucket === "1h") {
-    return '<span class="badge badge-fresh-1h" title="Discovered within 1 hour">&lt; 1h</span>';
-  }
-  if (j.freshness_bucket === "24h") {
-    return '<span class="badge badge-fresh-24h" title="Discovered within 24 hours">Today</span>';
-  }
-  if (j.freshness_bucket === "week") {
-    return '<span class="badge badge-fresh-week" title="Discovered within 7 days">&lt; 7d</span>';
-  }
+  if (j.freshness_bucket === "1h") return '<span class="badge badge-fresh-1h">&lt; 1h</span>';
+  if (j.freshness_bucket === "24h") return '<span class="badge badge-fresh-24h">Today</span>';
+  if (j.freshness_bucket === "week") return '<span class="badge badge-fresh-week">&lt; 7d</span>';
   const ageDays = getAgeDays(j.discovered_at || j.posted_date);
   const label = ageDays <= 0 ? "Today" : ageDays === 1 ? "Yesterday" : `${ageDays}d ago`;
   return `<span class="badge badge-freshness">${escapeHtml(label)}</span>`;
@@ -29,15 +23,15 @@ function buildFreshnessTag(j) {
 
 function buildExpBadge(j) {
   if (j.min_exp_years === null || j.min_exp_years === undefined) return "";
-  if (j.min_exp_years === 0) {
-    return '<span class="badge badge-exp badge-exp-zero" title="0 Years Required - Fresher Friendly">0 YOE</span>';
-  }
-  return `<span class="badge badge-exp" title="Minimum ${escapeHtml(j.min_exp_years)} Year(s)">≤ ${escapeHtml(j.min_exp_years)}y</span>`;
+  if (j.min_exp_years === 0) return '<span class="badge badge-exp badge-exp-zero">0 YOE</span>';
+  return `<span class="badge badge-exp">≤ ${escapeHtml(j.min_exp_years)}y</span>`;
 }
 
 export function renderJobCards(jobs) {
   const grid = document.getElementById("job-grid");
   if (!grid) return;
+
+  const isTriageAlt = state.triage_view && state.triage_view !== "inbox";
 
   grid.innerHTML = jobs.map((j) => {
     const routes = j.application_routes || {};
@@ -55,33 +49,34 @@ export function renderJobCards(jobs) {
     const skills = (j.skills_required || []).slice(0, 4);
     const tags = (j.domain_tags || []).slice(0, 4);
     const isApplied = j.applied || state.appliedIds.has(j.id);
-    const domain = extractDomain(directUrl);
-    const rawLogo = j.logo_url || (domain ? `https://logo.clearbit.com/${domain}` : "");
+    const rawLogo = j.logo_url || "";
     const logoSrc = rawLogo ? sanitizeUrl(rawLogo) : "";
     const companyMonogram = escapeHtml(j.company ? j.company.substring(0, 2).toUpperCase() : "CS");
     const safeId = escapeHtml(j.id);
+    const safeCompany = escapeHtml(j.company || "");
 
     const match = calculateMatchScore(j);
     const scoreBadge = match.score >= 75 ? "badge-match-high" : match.score >= 55 ? "badge-match-mid" : "badge-match-low";
 
-    return `<div class="job-card ${j.is_target_match ? "target-match" : ""} ${isApplied ? "applied-job" : ""}" onclick="openJobModal('${safeId}')">
+    return `<div class="job-card ${j.is_target_match ? "target-match" : ""} ${isApplied ? "applied-job" : ""}" data-action="open-job" data-job-id="${safeId}">
       <div class="card-top">
         <div class="company-logo">
-          ${logoSrc && logoSrc !== "#" ? `<img src="${escapeHtml(logoSrc)}" onerror="this.style.display='none';this.parentElement.innerHTML='<span class=\\'logo-monogram\\'>${companyMonogram}</span>'" alt="${escapeHtml(j.company)}" />` : `<span class="logo-monogram">${companyMonogram}</span>`}
+          ${logoSrc && logoSrc !== "#" ? `<img src="${escapeHtml(logoSrc)}" data-monogram="${companyMonogram}" alt="${safeCompany}" />` : `<span class="logo-monogram">${companyMonogram}</span>`}
         </div>
         <div class="card-title-block">
           <div class="card-title">${escapeHtml(j.title)}</div>
-          <div class="card-company">${escapeHtml(j.company)}</div>
+          <div class="card-company">${safeCompany}</div>
         </div>
       </div>
 
       <div class="card-meta">
-        ${j.is_subscribed_match ? '<span class="badge badge-watchlist-match" title="Watchlist subscription match">Watchlist Match</span>' : ""}
+        ${j.is_subscribed_match ? '<span class="badge badge-watchlist-match">Watchlist Match</span>' : ""}
         ${buildFreshnessTag(j)}
         ${buildExpBadge(j)}
         ${j.is_in_office_india ? '<span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4);">In-Office India</span>' : ""}
         ${j.stipend_inr_monthly ? `<span class="badge" style="background: rgba(245, 158, 11, 0.2); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4);">₹${Math.round(j.stipend_inr_monthly).toLocaleString("en-IN")}/mo</span>` : ""}
         ${j.ats_provider ? `<span class="badge" style="background: rgba(99, 102, 241, 0.2); color: #818cf8; border: 1px solid rgba(99, 102, 241, 0.4);">${escapeHtml(j.ats_provider)}</span>` : ""}
+        ${j.eligibility_reason && !j.eligibility_passed ? `<span class="badge" style="background: rgba(239, 68, 68, 0.15); color: #f87171;">Filtered: ${escapeHtml(j.eligibility_reason)}</span>` : ""}
         <span class="badge badge-type">${j.job_type === "internship" ? "Internship" : "Job"}</span>
         <span class="badge ${scoreBadge}" title="Weighted security taxonomy match">${match.score}% Match</span>
         <span class="badge badge-seniority-${seniority}">${seniorityLabel}</span>
@@ -100,30 +95,26 @@ export function renderJobCards(jobs) {
       ${tags.length ? `<div class="domain-tags">${tags.map((t) => `<span class="domain-tag">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
       ${skills.length ? `<div class="skills-tags">${skills.map((s) => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}</div>` : ""}
 
-      <div class="card-actions" onclick="event.stopPropagation()">
+      <div class="card-actions" data-stop-propagation="1">
         <a class="btn-card apply" href="${escapeHtml(directUrl)}" target="_blank" rel="noopener noreferrer">
           <svg class="icon-svg" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
           <span>Apply</span>
         </a>
-        <button class="btn-card" onclick="openPitchGenerator('${safeId}')">
-          <svg class="icon-svg" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+        <button class="btn-card" data-action="open-pitch" data-job-id="${safeId}">
           <span>Pitch</span>
         </button>
-        <button class="btn-card" onclick="openSubscribeForJobById('${safeId}')">
-          <svg class="icon-svg" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+        <button class="btn-card" data-action="open-subscribe" data-job-id="${safeId}">
           <span>Track</span>
         </button>
-        <button class="btn-card" onclick="openRecruiterSearchById('${safeId}')">
-          <svg class="icon-svg" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-          <span>Recruiter</span>
-        </button>
         <button class="btn-card ${isApplied ? "mark-applied done" : "mark-applied"}"
-          onclick="${isApplied ? `unmarkApplied('${safeId}', this)` : `markApplied('${safeId}', this)`}">
+          data-action="${isApplied ? "unmark-applied" : "mark-applied"}" data-job-id="${safeId}">
           ${isApplied ? "Applied" : "Mark"}
         </button>
-        <button class="btn-card" onclick="copyLinkById('${safeId}')" title="Copy direct link">
-          <svg class="icon-svg" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-        </button>
+        ${isTriageAlt
+          ? `<button class="btn-card" data-action="triage-restore" data-job-id="${safeId}" title="Restore to Inbox">Restore</button>`
+          : `<button class="btn-card" data-action="triage-snooze" data-job-id="${safeId}" title="Snooze 7 days">Snooze</button>
+             <button class="btn-card" data-action="triage-dismiss" data-job-id="${safeId}" title="Dismiss listing">Dismiss</button>
+             <button class="btn-card" data-action="mute-company" data-company="${safeCompany}" title="Mute company">Mute</button>`}
       </div>
     </div>`;
   }).join("");
@@ -143,7 +134,7 @@ export function renderJobTable(jobs) {
     const scoreBadge = match.score >= 75 ? "badge-match-high" : match.score >= 55 ? "badge-match-mid" : "badge-match-low";
     const safeId = escapeHtml(j.id);
 
-    return `<tr onclick="openJobModal('${safeId}')">
+    return `<tr data-action="open-job" data-job-id="${safeId}">
       <td class="td-title" data-label="Title">
         ${escapeHtml(j.title)}
         ${j.is_subscribed_match ? '<span class="badge badge-watchlist-match" style="font-size:0.68rem;padding:1px 6px;margin-left:4px">Watchlist</span>' : ""}
@@ -154,17 +145,17 @@ export function renderJobTable(jobs) {
       <td data-label="Type"><span class="badge badge-type">${escapeHtml(j.job_type || "full-time")}</span></td>
       <td data-label="Level"><span class="badge badge-seniority-${seniority}">${seniority}</span></td>
       <td data-label="Tags"><div style="display:flex;flex-wrap:wrap;gap:3px;">${tags}</div></td>
-      <td data-label="Apply" onclick="event.stopPropagation()">
+      <td data-label="Apply" data-stop-propagation="1">
         <div style="display:flex;gap:4px;align-items:center">
           <a class="btn-card apply" href="${escapeHtml(directUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-flex;padding:4px 10px;font-size:0.75rem">Apply</a>
-          <button class="btn-sm" onclick="openPitchGenerator('${safeId}')">Pitch</button>
-          <button class="btn-sm" onclick="openSubscribeForJobById('${safeId}')">Track</button>
+          <button class="btn-sm" data-action="open-pitch" data-job-id="${safeId}">Pitch</button>
+          <button class="btn-sm" data-action="triage-dismiss" data-job-id="${safeId}">Dismiss</button>
         </div>
       </td>
-      <td data-label="Applied?" onclick="event.stopPropagation()">
+      <td data-label="Applied?" data-stop-propagation="1">
         ${isApplied
-          ? `<button class="btn-sm mark-applied done" onclick="unmarkApplied('${safeId}', this)">Applied</button>`
-          : `<button class="btn-sm mark-applied" onclick="markApplied('${safeId}', this)">Mark</button>`}
+          ? `<button class="btn-sm mark-applied done" data-action="unmark-applied" data-job-id="${safeId}">Applied</button>`
+          : `<button class="btn-sm mark-applied" data-action="mark-applied" data-job-id="${safeId}">Mark</button>`}
       </td>
     </tr>`;
   }).join("");
@@ -181,7 +172,8 @@ export function renderKanban(jobs) {
   const counts = { saved: 0, applied: 0, interviewing: 0, offer: 0, rejected: 0 };
 
   jobs.forEach((j) => {
-    let stage = state.kanbanStages[j.id] || ((j.applied || state.appliedIds.has(j.id)) ? "applied" : "saved");
+    const dbStage = j.app_status === "wishlist" ? "saved" : j.app_status;
+    let stage = dbStage || state.kanbanStages[j.id] || ((j.applied || state.appliedIds.has(j.id)) ? "applied" : "saved");
     if (counts[stage] === undefined) stage = "saved";
     counts[stage]++;
 
@@ -193,13 +185,8 @@ export function renderKanban(jobs) {
     const card = document.createElement("div");
     card.className = "kanban-card";
     card.setAttribute("draggable", "true");
+    card.dataset.jobId = j.id;
     card.id = `kcard-${j.id}`;
-    card.ondragstart = (e) => {
-      e.dataTransfer.setData("text/plain", j.id);
-      card.classList.add("dragging");
-      playCyberSound("click");
-    };
-    card.ondragend = () => card.classList.remove("dragging");
 
     card.innerHTML = `
       <div class="kanban-card-title">${escapeHtml(j.title)}</div>
@@ -209,7 +196,7 @@ export function renderKanban(jobs) {
         <span class="badge badge-type">${j.job_type === "internship" ? "Intern" : "Job"}</span>
       </div>
       <div class="kanban-card-controls">
-        <select class="kanban-stage-select" onchange="changeJobStage('${safeId}', this.value)">
+        <select class="kanban-stage-select" data-action="kanban-stage" data-job-id="${safeId}">
           <option value="saved" ${stage === "saved" ? "selected" : ""}>Saved</option>
           <option value="applied" ${stage === "applied" ? "selected" : ""}>Applied</option>
           <option value="interviewing" ${stage === "interviewing" ? "selected" : ""}>Interview</option>
@@ -217,7 +204,7 @@ export function renderKanban(jobs) {
           <option value="rejected" ${stage === "rejected" ? "selected" : ""}>Archived</option>
         </select>
         <div style="display:flex;gap:4px">
-          <button class="btn-sm" onclick="openPitchGenerator('${safeId}')">Pitch</button>
+          <button class="btn-sm" data-action="open-pitch" data-job-id="${safeId}">Pitch</button>
           <a class="btn-sm" href="${escapeHtml(directUrl)}" target="_blank" rel="noopener noreferrer">Apply</a>
         </div>
       </div>`;
@@ -235,8 +222,8 @@ export function renderKanban(jobs) {
 
 export async function changeJobStage(jobId, newStage) {
   const prevStage = state.kanbanStages[jobId] || "saved";
-  // Optimistic update
   state.kanbanStages[jobId] = newStage;
+  if (state.jobCache[jobId]) state.jobCache[jobId].app_status = newStage === "saved" ? "wishlist" : newStage;
   localStorage.setItem("kanbanStages", JSON.stringify(state.kanbanStages));
   if (state.viewMode === "kanban") renderKanban(Object.values(state.jobCache));
 
@@ -251,7 +238,6 @@ export async function changeJobStage(jobId, newStage) {
     if (newStage === "applied") state.appliedIds.add(jobId);
     showToast(`Stage updated to ${newStage.toUpperCase()}`);
   } catch {
-    // Rollback optimistic change on failure
     state.kanbanStages[jobId] = prevStage;
     localStorage.setItem("kanbanStages", JSON.stringify(state.kanbanStages));
     if (state.viewMode === "kanban") renderKanban(Object.values(state.jobCache));
@@ -292,6 +278,7 @@ export async function openJobModal(jobId) {
     const match = calculateMatchScore(j);
     const scoreBadge = match.score >= 75 ? "badge-match-high" : match.score >= 55 ? "badge-match-mid" : "badge-match-low";
     const safeId = escapeHtml(j.id);
+    const safeCompany = escapeHtml(j.company || "");
 
     document.getElementById("modal-title").textContent = j.title;
     document.getElementById("modal-company").textContent = `${j.company} • ${j.location} • ${seniorityLabel}`;
@@ -327,11 +314,11 @@ export async function openJobModal(jobId) {
         <h4>Application &amp; Networking Hub</h4>
         <div class="apply-hub">
           <a class="apply-btn primary" href="${escapeHtml(directUrl)}" target="_blank" rel="noopener noreferrer">Direct Apply</a>
-          <button class="apply-btn" onclick="openPitchGenerator('${safeId}')">Instant Pitch &amp; Cover Letter</button>
-          <button class="apply-btn" onclick="openSubscribeForJobById('${safeId}')">Watchlist Company &amp; Role</button>
-          <button class="apply-btn" onclick="openRecruiterSearchById('${safeId}')">Find Recruiters on LinkedIn</button>
-          <button class="apply-btn" onclick="openCompanyResearchById('${safeId}', 'levels')">Levels.fyi Salaries</button>
-          <button class="apply-btn" onclick="openCompanyResearchById('${safeId}', 'glassdoor')">Glassdoor Reviews</button>
+          <button class="apply-btn" data-action="open-pitch" data-job-id="${safeId}">Instant Pitch &amp; Cover Letter</button>
+          <button class="apply-btn" data-action="open-subscribe" data-job-id="${safeId}">Watchlist Company &amp; Role</button>
+          <button class="apply-btn" data-action="open-recruiter" data-job-id="${safeId}">Find Recruiters on LinkedIn</button>
+          <button class="apply-btn" data-action="open-research" data-job-id="${safeId}" data-kind="levels">Levels.fyi Salaries</button>
+          <button class="apply-btn" data-action="open-research" data-job-id="${safeId}" data-kind="glassdoor">Glassdoor Reviews</button>
           <a class="apply-btn" href="${escapeHtml(linkedInUrl)}" target="_blank" rel="noopener noreferrer">LinkedIn Job Search</a>
         </div>
       </div>
@@ -343,11 +330,13 @@ export async function openJobModal(jobId) {
 
       <div class="job-detail-section" style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-action ${isApplied ? "btn-primary" : ""}" id="modal-apply-btn"
-          onclick="${isApplied ? `unmarkApplied('${safeId}', this)` : `markApplied('${safeId}', this)`}">
+          data-action="${isApplied ? "unmark-applied" : "mark-applied"}" data-job-id="${safeId}">
           ${isApplied ? "Already Applied" : "Mark as Applied"}
         </button>
-        <button class="btn-action" onclick="addFollowUpCalendarForJob('${safeId}')">Add 5d Follow-Up to G-Cal</button>
-        <button class="btn-action" onclick="copyLinkById('${safeId}')">Copy Link</button>
+        <button class="btn-action" data-action="gcal-followup" data-job-id="${safeId}">Add 5d Follow-Up to G-Cal</button>
+        <button class="btn-action" data-action="copy-job-link" data-job-id="${safeId}">Copy Link</button>
+        <button class="btn-action" data-action="triage-dismiss" data-job-id="${safeId}">Dismiss</button>
+        <button class="btn-action" data-action="mute-company" data-company="${safeCompany}">Mute ${safeCompany}</button>
         <span style="font-size:0.75rem;color:var(--text-muted);align-self:center">Source: ${escapeHtml(j.source || "")} • ${formatDate(j.discovered_at)}</span>
       </div>`;
   } catch (e) {

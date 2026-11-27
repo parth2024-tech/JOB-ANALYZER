@@ -14,8 +14,8 @@
 <!-- ===== REAL-TIME TOAST BANNER ===== -->
 <div id="ws-banner" class="ws-banner hidden">
   <span id="ws-banner-text">New opportunities detected across public feeds</span>
-  <button onclick="refreshJobsFromBanner()" class="btn-banner">Load Now</button>
-  <button onclick="dismissBanner()" class="btn-banner-close">✕</button>
+  <button data-action="refresh-banner" class="btn-banner">Load Now</button>
+  <button data-action="dismiss-banner" class="btn-banner-close">✕</button>
 </div>
 
 <!-- ===== HEADER ===== -->
@@ -41,47 +41,47 @@
       <div id="autocomplete-dropdown" class="autocomplete-dropdown hidden"></div>
     </div>
     <div class="view-switcher">
-      <button id="view-grid-btn" class="view-btn active" onclick="setViewMode('grid')" title="Grid View (G)">
+      <button id="view-grid-btn" class="view-btn active" data-action="set-view" data-mode="grid" title="Grid View (G)">
         <svg class="icon-svg" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
       </button>
-      <button id="view-table-btn" class="view-btn" onclick="setViewMode('table')" title="Table View (T)">
+      <button id="view-table-btn" class="view-btn" data-action="set-view" data-mode="table" title="Table View (T)">
         <svg class="icon-svg" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
       </button>
-      <button id="view-kanban-btn" class="view-btn" onclick="setViewMode('kanban')" title="Kanban Pipeline (K)">
+      <button id="view-kanban-btn" class="view-btn" data-action="set-view" data-mode="kanban" title="Kanban Pipeline (K)">
         <svg class="icon-svg" viewBox="0 0 24 24"><rect x="3" y="3" width="5" height="18" rx="1"></rect><rect x="10" y="3" width="5" height="12" rx="1"></rect><rect x="17" y="3" width="5" height="15" rx="1"></rect></svg>
       </button>
     </div>
-    <button class="icon-btn action-pill-btn highlight-pill" onclick="toggleSubscriptionsModal()" title="Watchlist Subscriptions">
+    <button class="icon-btn action-pill-btn highlight-pill" data-action="toggle-subscriptions" title="Watchlist Subscriptions">
       <svg class="icon-svg" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
       <span>Watchlist</span>
       <span id="nav-subs-count" class="badge-counter hidden">0</span>
     </button>
-    <button class="icon-btn action-pill-btn" onclick="toggleTrendsModal()" title="Market Intelligence">
+    <button class="icon-btn action-pill-btn" data-action="toggle-trends" title="Market Intelligence">
       <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
       <span>Trends</span>
     </button>
-    <button class="icon-btn action-pill-btn" onclick="toggleProfileModal()" title="Skill & Resume Matcher">
+    <button class="icon-btn action-pill-btn" data-action="toggle-profile" title="Skill & Resume Matcher">
       <svg class="icon-svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="2"></circle></svg>
       <span>Matcher</span>
     </button>
-    <button class="icon-btn action-pill-btn" onclick="toggleInterviewModal()" title="Interview Technical Prep">
+    <button class="icon-btn action-pill-btn" data-action="toggle-interview" title="Interview Technical Prep">
       <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>
       <span>Prep</span>
     </button>
-    <button class="icon-btn action-pill-btn" onclick="exportCSV()" title="Export Filtered Radar to CSV">
+    <button class="icon-btn action-pill-btn" data-action="export-csv" title="Export Filtered Radar to CSV">
       <svg class="icon-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
       <span>Export CSV</span>
     </button>
-    <button id="sound-toggle" class="icon-btn" onclick="toggleSound()" title="Audio Feedback">
+    <button id="sound-toggle" class="icon-btn" data-action="toggle-sound" title="Audio Feedback">
       <svg id="sound-icon-svg" class="icon-svg" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
     </button>
-    <button id="theme-toggle" class="icon-btn" onclick="toggleTheme()" title="Toggle Dark/Light Mode">
+    <button id="theme-toggle" class="icon-btn" data-action="toggle-theme" title="Toggle Dark/Light Mode">
       <svg id="theme-icon-svg" class="icon-svg" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
     </button>
-    <button class="icon-btn" onclick="toggleSourcesDrawer()" title="Feed Status">
+    <button class="icon-btn" data-action="toggle-sources" title="Feed Status">
       <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
     </button>
-    <button class="icon-btn" onclick="toggleShortcutsModal()" title="Keyboard Shortcuts">
+    <button class="icon-btn" data-action="toggle-shortcuts" title="Keyboard Shortcuts">
       <svg class="icon-svg" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="6" y1="8" x2="6" y2="8"></line><line x1="10" y1="8" x2="10" y2="8"></line><line x1="14" y1="8" x2="14" y2="8"></line><line x1="18" y1="8" x2="18" y2="8"></line><line x1="6" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="18" y2="12"></line><line x1="10" y1="16" x2="14" y2="16"></line></svg>
     </button>
   </div>
@@ -126,18 +126,29 @@
 <!-- ===== FILTER BAR ===== -->
 <div class="filter-bar">
   <div class="filter-row">
+    <!-- Triage View -->
+    <div class="filter-group">
+      <label class="filter-label">View</label>
+      <div class="tab-pills" id="triage-tabs">
+        <button class="pill active" data-action="set-filter" data-key="triage_view" data-group="triage-tabs" data-val="inbox">Inbox</button>
+        <button class="pill" data-action="set-filter" data-key="triage_view" data-group="triage-tabs" data-val="filtered_out">Filtered Out</button>
+        <button class="pill" data-action="set-filter" data-key="triage_view" data-group="triage-tabs" data-val="dismissed">Dismissed</button>
+        <button class="pill" data-action="set-filter" data-key="triage_view" data-group="triage-tabs" data-val="snoozed">Snoozed</button>
+      </div>
+    </div>
+
     <!-- Location Scope -->
     <div class="filter-group">
       <label class="filter-label">Scope</label>
       <div class="tab-pills" id="scope-tabs">
-        <button class="pill active" data-val="all" onclick="setFilter('location_scope', 'all', this, 'scope-tabs')">All Regions</button>
-        <button class="pill" data-val="india_in_office_internship" onclick="setFilter('location_scope', 'india_in_office_internship', this, 'scope-tabs')">🏢 India In-Office Interns</button>
-        <button class="pill" data-val="india" onclick="setFilter('location_scope', 'india', this, 'scope-tabs')">India</button>
-        <button class="pill" data-val="global" onclick="setFilter('location_scope', 'global', this, 'scope-tabs')">Global (Ex-India)</button>
-        <button class="pill" data-val="remote" onclick="setFilter('location_scope', 'remote', this, 'scope-tabs')">Remote / WFH</button>
-        <button class="pill" data-val="internship" onclick="setFilter('location_scope', 'internship', this, 'scope-tabs')">Internships</button>
-        <button class="pill" data-val="subscriptions" onclick="setFilter('location_scope', 'subscriptions', this, 'scope-tabs')">Watchlist Matches</button>
-        <button class="pill" data-val="fresher" onclick="setFilter('location_scope', 'fresher', this, 'scope-tabs')">Entry-Level / Fresher</button>
+        <button class="pill active" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="all">All Regions</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="india_in_office_internship">🏢 India In-Office Interns</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="india">India</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="global">Global (Ex-India)</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="remote">Remote / WFH</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="internship">Internships</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="subscriptions">Watchlist Matches</button>
+        <button class="pill" data-action="set-filter" data-key="location_scope" data-group="scope-tabs" data-val="fresher">Entry-Level / Fresher</button>
       </div>
     </div>
 
@@ -145,10 +156,10 @@
     <div class="filter-group">
       <label class="filter-label">Freshness</label>
       <div class="tab-pills" id="freshness-tabs">
-        <button class="pill active" data-val="" onclick="setFilter('freshness', '', this, 'freshness-tabs')">All (≤ 14d)</button>
-        <button class="pill" data-val="1h" onclick="setFilter('freshness', '1h', this, 'freshness-tabs')">Past Hour (&lt; 1h)</button>
-        <button class="pill" data-val="24h" onclick="setFilter('freshness', '24h', this, 'freshness-tabs')">Past 24 Hours</button>
-        <button class="pill" data-val="week" onclick="setFilter('freshness', 'week', this, 'freshness-tabs')">Past 7 Days</button>
+        <button class="pill active" data-action="set-filter" data-key="freshness" data-group="freshness-tabs" data-val="">All (≤ 14d)</button>
+        <button class="pill" data-action="set-filter" data-key="freshness" data-group="freshness-tabs" data-val="1h">Past Hour (&lt; 1h)</button>
+        <button class="pill" data-action="set-filter" data-key="freshness" data-group="freshness-tabs" data-val="24h">Past 24 Hours</button>
+        <button class="pill" data-action="set-filter" data-key="freshness" data-group="freshness-tabs" data-val="week">Past 7 Days</button>
       </div>
     </div>
 
@@ -156,10 +167,10 @@
     <div class="filter-group">
       <label class="filter-label">Experience</label>
       <div class="tab-pills" id="exp-tabs">
-        <button class="pill active" data-val="" onclick="setFilter('max_exp', '', this, 'exp-tabs')">All Experience</button>
-        <button class="pill" data-val="0" onclick="setFilter('max_exp', '0', this, 'exp-tabs')">0 YOE (Intern / Entry)</button>
-        <button class="pill" data-val="1" onclick="setFilter('max_exp', '1', this, 'exp-tabs')">≤ 1 Year</button>
-        <button class="pill" data-val="2" onclick="setFilter('max_exp', '2', this, 'exp-tabs')">≤ 2 Years</button>
+        <button class="pill active" data-action="set-filter" data-key="max_exp" data-group="exp-tabs" data-val="">All Experience</button>
+        <button class="pill" data-action="set-filter" data-key="max_exp" data-group="exp-tabs" data-val="0">0 YOE (Intern / Entry)</button>
+        <button class="pill" data-action="set-filter" data-key="max_exp" data-group="exp-tabs" data-val="1">≤ 1 Year</button>
+        <button class="pill" data-action="set-filter" data-key="max_exp" data-group="exp-tabs" data-val="2">≤ 2 Years</button>
       </div>
     </div>
 
@@ -167,10 +178,10 @@
     <div class="filter-group">
       <label class="filter-label">Type</label>
       <div class="tab-pills" id="type-tabs">
-        <button class="pill active" data-val="" onclick="setFilter('type', '', this, 'type-tabs')">All</button>
-        <button class="pill" data-val="full-time" onclick="setFilter('type', 'full-time', this, 'type-tabs')">Full-Time</button>
-        <button class="pill" data-val="internship" onclick="setFilter('type', 'internship', this, 'type-tabs')">Internship</button>
-        <button class="pill" data-val="contract" onclick="setFilter('type', 'contract', this, 'type-tabs')">Contract</button>
+        <button class="pill active" data-action="set-filter" data-key="type" data-group="type-tabs" data-val="">All</button>
+        <button class="pill" data-action="set-filter" data-key="type" data-group="type-tabs" data-val="full-time">Full-Time</button>
+        <button class="pill" data-action="set-filter" data-key="type" data-group="type-tabs" data-val="internship">Internship</button>
+        <button class="pill" data-action="set-filter" data-key="type" data-group="type-tabs" data-val="contract">Contract</button>
       </div>
     </div>
 
@@ -178,11 +189,11 @@
     <div class="filter-group">
       <label class="filter-label">Level</label>
       <div class="tab-pills" id="seniority-tabs">
-        <button class="pill active" data-val="" onclick="setFilter('seniority', '', this, 'seniority-tabs')">All Levels</button>
-        <button class="pill" data-val="internship" onclick="setFilter('seniority', 'internship', this, 'seniority-tabs')">Internship</button>
-        <button class="pill" data-val="fresher" onclick="setFilter('seniority', 'fresher', this, 'seniority-tabs')">Entry-Level</button>
-        <button class="pill" data-val="junior" onclick="setFilter('seniority', 'junior', this, 'seniority-tabs')">Junior</button>
-        <button class="pill" data-val="associate" onclick="setFilter('seniority', 'associate', this, 'seniority-tabs')">Associate</button>
+        <button class="pill active" data-action="set-filter" data-key="seniority" data-group="seniority-tabs" data-val="">All Levels</button>
+        <button class="pill" data-action="set-filter" data-key="seniority" data-group="seniority-tabs" data-val="internship">Internship</button>
+        <button class="pill" data-action="set-filter" data-key="seniority" data-group="seniority-tabs" data-val="fresher">Entry-Level</button>
+        <button class="pill" data-action="set-filter" data-key="seniority" data-group="seniority-tabs" data-val="junior">Junior</button>
+        <button class="pill" data-action="set-filter" data-key="seniority" data-group="seniority-tabs" data-val="associate">Associate</button>
       </div>
     </div>
 
@@ -190,37 +201,34 @@
     <div class="filter-group">
       <label class="filter-label">Category</label>
       <div class="tab-pills" id="category-tabs">
-        <button class="pill active" data-val="" onclick="setFilter('company_category', '', this, 'category-tabs')">All</button>
-        <button class="pill" data-val="vendor" onclick="setFilter('company_category', 'vendor', this, 'category-tabs')">Product / Vendor</button>
-        <button class="pill" data-val="mssp" onclick="setFilter('company_category', 'mssp', this, 'category-tabs')">MSSP / SOC</button>
-        <button class="pill" data-val="consulting" onclick="setFilter('company_category', 'consulting', this, 'category-tabs')">Consulting / Big 4</button>
-        <button class="pill" data-val="indian_it" onclick="setFilter('company_category', 'indian_it', this, 'category-tabs')">IT Services</button>
-        <button class="pill" data-val="government" onclick="setFilter('company_category', 'government', this, 'category-tabs')">Government</button>
+        <button class="pill active" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="">All</button>
+        <button class="pill" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="vendor">Product / Vendor</button>
+        <button class="pill" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="mssp">MSSP / SOC</button>
+        <button class="pill" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="consulting">Consulting / Big 4</button>
+        <button class="pill" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="indian_it">IT Services</button>
+        <button class="pill" data-action="set-filter" data-key="company_category" data-group="category-tabs" data-val="government">Government</button>
       </div>
     </div>
   </div>
 
   <div class="filter-row filter-row-2">
-    <!-- Domain Tag Filter -->
     <div class="filter-group">
       <label class="filter-label">Domain</label>
-      <select id="domain-select" class="filter-select" onchange="applyFilters()">
+      <select id="domain-select" class="filter-select" data-action="apply-filters">
         <option value="">All Domains</option>
       </select>
     </div>
 
-    <!-- Source Filter -->
     <div class="filter-group">
       <label class="filter-label">Source</label>
-      <select id="source-select" class="filter-select" onchange="applyFilters()">
+      <select id="source-select" class="filter-select" data-action="apply-filters">
         <option value="">All Sources</option>
       </select>
     </div>
 
-    <!-- Min Salary -->
     <div class="filter-group">
       <label class="filter-label">Min Salary</label>
-      <select id="salary-select" class="filter-select" onchange="applyFilters()">
+      <select id="salary-select" class="filter-select" data-action="apply-filters">
         <option value="">Any Salary</option>
         <option value="5">≥ ₹5 LPA</option>
         <option value="10">≥ ₹10 LPA</option>
@@ -230,10 +238,9 @@
       </select>
     </div>
 
-    <!-- Sort -->
     <div class="filter-group">
       <label class="filter-label">Sort</label>
-      <select id="sort-select" class="filter-select" onchange="applyFilters()">
+      <select id="sort-select" class="filter-select" data-action="apply-filters">
         <option value="newest">Newest First</option>
         <option value="match_score">Best Match</option>
         <option value="salary_high">Highest Salary</option>
@@ -243,31 +250,29 @@
       </select>
     </div>
 
-    <!-- Remote Toggle -->
     <div class="filter-group">
       <label class="filter-label">Remote</label>
-      <button id="remote-toggle" class="filter-select remote-btn" onclick="toggleRemoteFilter()">Any</button>
+      <button id="remote-toggle" class="filter-select remote-btn" data-action="toggle-remote">Any</button>
     </div>
 
-    <!-- Actions -->
     <div class="filter-group filter-actions">
-      <button id="scrape-feeds-btn" class="btn-action btn-primary" onclick="triggerScrape()">
+      <button id="scrape-feeds-btn" class="btn-action btn-primary" data-action="trigger-scrape">
         <svg class="icon-svg" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
         <span>Scrape Feeds</span>
       </button>
-      <button class="btn-action" onclick="exportCSV()">
+      <button class="btn-action" data-action="export-csv">
         <svg class="icon-svg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
         <span>Export CSV</span>
       </button>
-      <button class="btn-action" onclick="copyNotionTable()">
+      <button class="btn-action" data-action="copy-notion">
         <svg class="icon-svg" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
         <span>Copy Table</span>
       </button>
-      <button class="btn-action" onclick="showAppliedJobs()">
+      <button class="btn-action" data-action="show-applied">
         <svg class="icon-svg" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
         <span>Pipeline</span>
       </button>
-      <button class="btn-action" onclick="clearFilters()">
+      <button class="btn-action" data-action="clear-filters">
         <svg class="icon-svg" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         <span>Reset</span>
       </button>
@@ -277,7 +282,6 @@
 
 <!-- ===== MAIN CONTENT ===== -->
 <main class="main-content">
-  <!-- Analytics Charts Row -->
   <div class="analytics-row" id="analytics-row">
     <div class="chart-card">
       <h3 class="chart-title">Jobs by Type</h3>
@@ -301,20 +305,17 @@
     </div>
   </div>
 
-  <!-- Results Header -->
   <div class="results-header">
     <span id="results-count" class="results-count">Loading...</span>
     <div class="pagination-controls">
-      <button class="page-btn" id="prev-btn" onclick="changePage(-1)" disabled>Prev</button>
+      <button class="page-btn" id="prev-btn" data-action="change-page" data-delta="-1" disabled>Prev</button>
       <span id="page-info" class="page-info">Page 1</span>
-      <button class="page-btn" id="next-btn" onclick="changePage(1)">Next</button>
+      <button class="page-btn" id="next-btn" data-action="change-page" data-delta="1">Next</button>
     </div>
   </div>
 
-  <!-- Grid View -->
   <div id="job-grid" class="job-grid"></div>
 
-  <!-- Table View -->
   <div id="job-table-container" class="job-table-container hidden">
     <table class="job-table">
       <thead>
@@ -333,7 +334,6 @@
     </table>
   </div>
 
-  <!-- Kanban View -->
   <div id="job-kanban-container" class="job-kanban-container hidden">
     <div class="kanban-board" id="kanban-board">
       <div class="kanban-column" data-status="saved">
@@ -341,63 +341,62 @@
           <span class="kanban-col-title">Saved</span>
           <span class="kanban-badge" id="kb-count-saved">0</span>
         </div>
-        <div class="kanban-col-body" id="kb-col-saved" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'saved')"></div>
+        <div class="kanban-col-body" id="kb-col-saved" data-stage="saved"></div>
       </div>
       <div class="kanban-column" data-status="applied">
         <div class="kanban-col-header">
           <span class="kanban-col-title">Applied</span>
           <span class="kanban-badge" id="kb-count-applied">0</span>
         </div>
-        <div class="kanban-col-body" id="kb-col-applied" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'applied')"></div>
+        <div class="kanban-col-body" id="kb-col-applied" data-stage="applied"></div>
       </div>
       <div class="kanban-column" data-status="interviewing">
         <div class="kanban-col-header">
           <span class="kanban-col-title">Interviewing</span>
           <span class="kanban-badge" id="kb-count-interviewing">0</span>
         </div>
-        <div class="kanban-col-body" id="kb-col-interviewing" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'interviewing')"></div>
+        <div class="kanban-col-body" id="kb-col-interviewing" data-stage="interviewing"></div>
       </div>
       <div class="kanban-column" data-status="offer">
         <div class="kanban-col-header">
           <span class="kanban-col-title">Offer</span>
           <span class="kanban-badge" id="kb-count-offer">0</span>
         </div>
-        <div class="kanban-col-body" id="kb-col-offer" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'offer')"></div>
+        <div class="kanban-col-body" id="kb-col-offer" data-stage="offer"></div>
       </div>
       <div class="kanban-column" data-status="rejected">
         <div class="kanban-col-header">
           <span class="kanban-col-title">Archived</span>
           <span class="kanban-badge" id="kb-count-rejected">0</span>
         </div>
-        <div class="kanban-col-body" id="kb-col-rejected" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 'rejected')"></div>
+        <div class="kanban-col-body" id="kb-col-rejected" data-stage="rejected"></div>
       </div>
     </div>
   </div>
 
-  <!-- Bottom Pagination -->
   <div class="pagination-bottom">
-    <button class="page-btn" id="prev-btn-b" onclick="changePage(-1)" disabled>Prev</button>
+    <button class="page-btn" id="prev-btn-b" data-action="change-page" data-delta="-1" disabled>Prev</button>
     <span id="page-info-b" class="page-info">Page 1</span>
-    <button class="page-btn" id="next-btn-b" onclick="changePage(1)">Next</button>
+    <button class="page-btn" id="next-btn-b" data-action="change-page" data-delta="1">Next</button>
   </div>
 </main>
 
 <!-- ===== APPLIED JOBS PANEL ===== -->
-<div id="applied-overlay" class="drawer-backdrop hidden" onclick="hideAppliedJobs()"></div>
+<div id="applied-overlay" class="drawer-backdrop hidden" data-action="hide-applied"></div>
 <div id="applied-panel" class="side-panel hidden">
   <div class="panel-header">
     <h3>Applied Jobs</h3>
-    <button onclick="hideAppliedJobs()" class="close-btn">✕</button>
+    <button data-action="hide-applied" class="close-btn">✕</button>
   </div>
   <div id="applied-list" class="panel-body">Loading...</div>
 </div>
 
 <!-- ===== SOURCES DRAWER ===== -->
-<div id="sources-overlay" class="drawer-backdrop hidden" onclick="toggleSourcesDrawer()"></div>
+<div id="sources-overlay" class="drawer-backdrop hidden" data-action="toggle-sources"></div>
 <div id="sources-drawer" class="side-panel hidden">
   <div class="panel-header">
     <h3>Source Health</h3>
-    <button onclick="toggleSourcesDrawer()" class="close-btn">✕</button>
+    <button data-action="toggle-sources" class="close-btn">✕</button>
   </div>
   <div id="sources-content" class="panel-body">Loading...</div>
   <div class="panel-section">
@@ -407,61 +406,60 @@
 </div>
 
 <!-- ===== KEYBOARD SHORTCUTS MODAL ===== -->
-<div id="shortcuts-modal" class="modal-overlay hidden" onclick="if(event.target===this)toggleShortcutsModal()">
+<div id="shortcuts-modal" class="modal-overlay hidden" data-backdrop-close="toggle-shortcuts">
   <div class="modal-card">
     <div class="modal-header">
       <h3>Keyboard Shortcuts</h3>
-      <button onclick="toggleShortcutsModal()" class="close-btn">✕</button>
+      <button data-action="toggle-shortcuts" class="close-btn">✕</button>
     </div>
     <div class="shortcuts-grid">
       <span class="kbd">/</span><span>Focus search</span>
       <span class="kbd">Esc</span><span>Clear search / close modals</span>
       <span class="kbd">G</span><span>Switch to Grid view</span>
       <span class="kbd">T</span><span>Switch to Table view</span>
-      <span class="kbd">1</span><span>Toggle Target Only filter</span>
-      <span class="kbd">D</span><span>Toggle Dark / Light mode</span>
+      <span class="kbd">K</span><span>Switch to Kanban view</span>
+      <span class="kbd">R</span><span>Refresh feeds</span>
       <span class="kbd">?</span><span>Show this modal</span>
-      <span class="kbd">←/→</span><span>Previous / Next page</span>
     </div>
   </div>
 </div>
 
 <!-- ===== JOB DETAIL MODAL ===== -->
-<div id="job-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)closeJobModal()">
+<div id="job-modal-overlay" class="modal-overlay hidden" data-backdrop-close="close-job-modal">
   <div class="modal-card modal-wide" id="job-modal">
     <div class="modal-header">
       <div>
         <h2 id="modal-title">Job Title</h2>
         <p id="modal-company" class="modal-company"></p>
       </div>
-      <button onclick="closeJobModal()" class="close-btn">✕</button>
+      <button data-action="close-job-modal" class="close-btn">✕</button>
     </div>
     <div id="modal-body" class="modal-body"></div>
   </div>
 </div>
 
 <!-- ===== PITCH & OUTREACH GENERATOR MODAL ===== -->
-<div id="pitch-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)closePitchModal()">
+<div id="pitch-modal-overlay" class="modal-overlay hidden" data-backdrop-close="close-pitch-modal">
   <div class="modal-card modal-wide">
     <div class="modal-header">
       <div>
-        <h2 id="pitch-modal-title">Outreach & Cover Letter Generator</h2>
+        <h2 id="pitch-modal-title">Outreach &amp; Cover Letter Generator</h2>
         <p id="pitch-modal-sub" class="modal-company">Personalized pitch for your application</p>
       </div>
-      <button onclick="closePitchModal()" class="close-btn">✕</button>
+      <button data-action="close-pitch-modal" class="close-btn">✕</button>
     </div>
     <div class="modal-body">
       <div class="tab-pills" id="pitch-tabs">
-        <button class="pill active" id="ptab-linkedin" onclick="switchPitchTab('linkedin')">LinkedIn Note (≤300 chars)</button>
-        <button class="pill" id="ptab-email" onclick="switchPitchTab('email')">Cold Email</button>
-        <button class="pill" id="ptab-cover" onclick="switchPitchTab('cover')">Formal Cover Letter</button>
+        <button class="pill active" id="ptab-linkedin" data-action="switch-pitch-tab" data-tab="linkedin">LinkedIn Note (≤300 chars)</button>
+        <button class="pill" id="ptab-email" data-action="switch-pitch-tab" data-tab="email">Cold Email</button>
+        <button class="pill" id="ptab-cover" data-action="switch-pitch-tab" data-tab="cover">Formal Cover Letter</button>
       </div>
       <div class="pitch-content-wrapper">
         <textarea id="pitch-output" class="pitch-textarea" rows="12" readonly></textarea>
         <div class="pitch-actions">
-          <button class="btn-action btn-primary" onclick="copyPitchText()">Copy to Clipboard</button>
-          <button class="btn-action" id="pitch-recruiter-btn" onclick="openRecruiterSearchFromPitch()">Find Recruiters on LinkedIn</button>
-          <button class="btn-action" id="pitch-gcal-btn" onclick="addFollowUpCalendar()">Follow-Up to G-Calendar</button>
+          <button class="btn-action btn-primary" data-action="copy-pitch">Copy to Clipboard</button>
+          <button class="btn-action" id="pitch-recruiter-btn" data-action="pitch-recruiter">Find Recruiters on LinkedIn</button>
+          <button class="btn-action" id="pitch-gcal-btn" data-action="pitch-gcal">Follow-Up to G-Calendar</button>
         </div>
       </div>
     </div>
@@ -469,60 +467,60 @@
 </div>
 
 <!-- ===== RESUME & SKILLS MATCHER MODAL ===== -->
-<div id="profile-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)toggleProfileModal()">
+<div id="profile-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-profile">
   <div class="modal-card">
     <div class="modal-header">
       <div>
-        <h2>Resume & Skills Keyword Matcher</h2>
-        <p class="modal-company">Add your skills to see match scores on every job</p>
+        <h2>Resume &amp; Skills Keyword Matcher</h2>
+        <p class="modal-company">Synced with SQLite for accurate server-side match sorting</p>
       </div>
-      <button onclick="toggleProfileModal()" class="close-btn">✕</button>
+      <button data-action="toggle-profile" class="close-btn">✕</button>
     </div>
     <div class="modal-body">
-      <div class="resume-dropzone" id="resume-dropzone" onclick="document.getElementById('resume-file-input').click()"
-           ondragover="event.preventDefault(); this.classList.add('dragover');"
-           ondragleave="this.classList.remove('dragover');"
-           ondrop="handleResumeDrop(event)">
+      <div class="resume-dropzone" id="resume-dropzone">
         <span class="drop-icon">
           <svg class="icon-svg-lg" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
         </span>
-        <span class="drop-text">Drag & drop your Resume (.txt / .md / .json) or click to browse</span>
-        <input type="file" id="resume-file-input" accept=".txt,.md,.json,.pdf" style="display:none" onchange="handleResumeFileSelect(event)" />
+        <span class="drop-text">Drag &amp; drop your Resume (.txt / .md / .json) or click to browse</span>
+        <input type="file" id="resume-file-input" accept=".txt,.md,.json,.pdf" style="display:none" />
       </div>
 
-      <p class="helper-text">Or paste your technical skills / resume text directly below:</p>
-      <textarea id="user-skills-input" class="pitch-textarea" rows="4" placeholder="e.g. Linux, Python, Wireshark, Burp Suite, Nmap, Splunk, OWASP Top 10, TCP/IP, SIEM, SOC, Kali Linux, ISO 27001..."></textarea>
-      
+      <p class="helper-text">Technical skills (synced to database profile):</p>
+      <textarea id="user-skills-input" class="pitch-textarea" rows="3" placeholder="e.g. Linux, Python, Wireshark, Burp Suite, Nmap, Splunk, OWASP Top 10, SIEM, SOC..."></textarea>
+
+      <p class="helper-text" style="margin-top:8px;">Muted Companies (comma-separated):</p>
+      <input type="text" id="muted-companies-input" class="sub-input" placeholder="e.g. Acme Staffing, Revature" style="width:100%;margin-bottom:8px;" />
+
       <div class="quick-chips-section">
         <span class="filter-label">Quick Add Cyber Skills:</span>
         <div class="quick-chips" id="quick-skills-chips"></div>
       </div>
-      
+
       <div class="profile-actions">
-        <button class="btn-action btn-primary" onclick="saveUserSkills()">Save & Calculate Match Scores</button>
-        <button class="btn-action" onclick="resetUserSkills()">Reset Defaults</button>
+        <button class="btn-action btn-primary" data-action="save-skills">Save Profile &amp; Rescore Jobs</button>
+        <button class="btn-action" data-action="reset-skills">Reset Defaults</button>
       </div>
     </div>
   </div>
 </div>
 
 <!-- ===== INTERVIEW PREP CHEAT SHEET MODAL ===== -->
-<div id="interview-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)toggleInterviewModal()">
+<div id="interview-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-interview">
   <div class="modal-card modal-wide modal-tall">
     <div class="modal-header">
       <div>
         <h2>Cybersecurity Technical Interview Reference</h2>
-        <p class="modal-company">High-yield technical questions and model answers for freshers & interns</p>
+        <p class="modal-company">High-yield technical questions and model answers for freshers &amp; interns</p>
       </div>
-      <button onclick="toggleInterviewModal()" class="close-btn">✕</button>
+      <button data-action="toggle-interview" class="close-btn">✕</button>
     </div>
     <div class="modal-body">
       <div class="tab-pills" id="interview-tabs">
-        <button class="pill active" id="itab-soc" onclick="switchInterviewTab('soc')">SOC & Blue Team</button>
-        <button class="pill" id="itab-pentest" onclick="switchInterviewTab('pentest')">Pen Testing & Red Team</button>
-        <button class="pill" id="itab-cloud" onclick="switchInterviewTab('cloud')">Cloud Security</button>
-        <button class="pill" id="itab-grc" onclick="switchInterviewTab('grc')">GRC & Compliance</button>
-        <button class="pill" id="itab-network" onclick="switchInterviewTab('network')">Networking & Systems</button>
+        <button class="pill active" id="itab-soc" data-action="switch-interview-tab" data-tab="soc">SOC &amp; Blue Team</button>
+        <button class="pill" id="itab-pentest" data-action="switch-interview-tab" data-tab="pentest">Pen Testing &amp; Red Team</button>
+        <button class="pill" id="itab-cloud" data-action="switch-interview-tab" data-tab="cloud">Cloud Security</button>
+        <button class="pill" id="itab-grc" data-action="switch-interview-tab" data-tab="grc">GRC &amp; Compliance</button>
+        <button class="pill" id="itab-network" data-action="switch-interview-tab" data-tab="network">Networking &amp; Systems</button>
       </div>
       <div id="interview-content" class="interview-content-area"></div>
     </div>
@@ -530,18 +528,17 @@
 </div>
 
 <!-- ===== JOBSCOOP WATCHLIST SUBSCRIPTIONS MODAL ===== -->
-<div id="subscriptions-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)toggleSubscriptionsModal()">
+<div id="subscriptions-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-subscriptions">
   <div class="modal-card modal-wide">
     <div class="modal-header">
       <div>
         <h2>Target Watchlist Subscriptions</h2>
         <p class="modal-company">JobScoop Alert Engine • Track specific companies and roles with real-time matches</p>
       </div>
-      <button onclick="toggleSubscriptionsModal()" class="close-btn">✕</button>
+      <button data-action="toggle-subscriptions" class="close-btn">✕</button>
     </div>
     <div class="modal-body">
-      <!-- Add subscription form -->
-      <form id="subscription-form" class="subscription-form" onsubmit="handleCreateSubscription(event)">
+      <form id="subscription-form" class="subscription-form">
         <div class="sub-form-row">
           <div class="sub-input-group">
             <label class="filter-label">Target Company</label>
@@ -561,11 +558,10 @@
         </div>
       </form>
 
-      <!-- Active Subscriptions List -->
       <div class="subscriptions-section">
         <div class="sub-list-header">
           <h3>Active Watchlists (<span id="subscriptions-count">0</span>)</h3>
-          <button class="btn-action btn-sm" onclick="loadSubscriptions()">Refresh</button>
+          <button class="btn-action btn-sm" data-action="reload-subscriptions">Refresh</button>
         </div>
         <div id="subscriptions-list" class="subscriptions-list">
           <p class="loading-state">Loading subscriptions...</p>
@@ -576,29 +572,27 @@
 </div>
 
 <!-- ===== JOBSCOOP TRENDS & CORRELATION MATRIX MODAL ===== -->
-<div id="trends-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)toggleTrendsModal()">
+<div id="trends-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-trends">
   <div class="modal-card modal-wide modal-tall">
     <div class="modal-header">
       <div>
-        <h2>Market Trends & Correlation Intelligence</h2>
+        <h2>Market Trends &amp; Correlation Intelligence</h2>
         <p class="modal-company">JobScoop Analytics • Top hiring companies, in-demand roles, and company-role frequency matrix</p>
       </div>
-      <button onclick="toggleTrendsModal()" class="close-btn">✕</button>
+      <button data-action="toggle-trends" class="close-btn">✕</button>
     </div>
     <div class="modal-body">
-      <!-- Timeframe pills -->
       <div class="trends-toolbar">
         <div class="tab-pills" id="trends-time-tabs">
-          <button class="pill" data-days="7" onclick="loadTrends(7, this)">Last 7 Days</button>
-          <button class="pill active" data-days="30" onclick="loadTrends(30, this)">Last 30 Days</button>
-          <button class="pill" data-days="0" onclick="loadTrends(0, this)">All Time</button>
+          <button class="pill" data-action="load-trends" data-days="7">Last 7 Days</button>
+          <button class="pill active" data-action="load-trends" data-days="30">Last 30 Days</button>
+          <button class="pill" data-action="load-trends" data-days="0">All Time</button>
         </div>
         <div class="trends-kpi-summary">
           <span class="badge badge-accent" id="trends-total-tracked">Total: 0 jobs</span>
         </div>
       </div>
 
-      <!-- Charts Grid -->
       <div class="trends-charts-grid">
         <div class="chart-card">
           <h3 class="chart-title">Top Hiring Companies</h3>
@@ -610,7 +604,6 @@
         </div>
       </div>
 
-      <!-- Company-Role Correlation Heatmap Table -->
       <div class="correlation-section">
         <div class="correlation-header">
           <h3>Company-Role Correlation Frequency Matrix</h3>
@@ -638,27 +631,27 @@
 </div>
 
 <!-- ===== PRIVACY POLICY MODAL ===== -->
-<div id="privacy-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)togglePrivacyModal()">
+<div id="privacy-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-privacy">
   <div class="modal-card modal-wide">
     <div class="modal-header">
       <div>
         <h2>Privacy Policy</h2>
         <p class="modal-company">Zero tracking • Local-first privacy architecture</p>
       </div>
-      <button onclick="togglePrivacyModal()" class="close-btn">✕</button>
+      <button data-action="toggle-privacy" class="close-btn">✕</button>
     </div>
     <div class="modal-body legal-modal-content">
       <div>
         <div class="legal-section-title">1. Zero User Data Harvesting</div>
-        <p>CyberSec Intel Grid is an open engineering platform. We do not require user accounts, passwords, or personal profiles. We do not operate tracking beacons, third-party analytics scripts, marketing cookies, or tracking pixels.</p>
+        <p>CyberSec Intel Grid is an open engineering platform. We do not operate third-party tracking beacons, analytics scripts, or marketing cookies.</p>
       </div>
       <div>
-        <div class="legal-section-title">2. Client-Side Resume &amp; Preferences Storage</div>
-        <p>When you provide skills or parse a resume in the Matcher tool, all analysis occurs entirely in your browser memory and is persisted only in your local browser <code>localStorage</code>. Your resume text, skills, application state, and watchlists are never transmitted to or stored on our servers.</p>
+        <div class="legal-section-title">2. Local-First Resume &amp; Preferences Storage</div>
+        <p>When you configure skills or muted companies in the Matcher tool, your preferences are persisted locally in your own SQLite database instance and browser storage.</p>
       </div>
       <div>
         <div class="legal-section-title">3. Public Job Telemetry</div>
-        <p>All job postings and corporate metadata aggregated by this platform are retrieved from publicly accessible corporate career portals (Greenhouse, Lever, Workday, Ashby) and public developer APIs. We index publicly available metadata to assist early-career cybersecurity professionals in discovering legitimate career opportunities.</p>
+        <p>All job postings and corporate metadata aggregated by this platform are retrieved from publicly accessible corporate career portals (Greenhouse, Lever, Workday, Ashby) and public developer APIs.</p>
       </div>
       <div>
         <div class="legal-section-title">4. Open Source &amp; Transparency</div>
@@ -669,14 +662,14 @@
 </div>
 
 <!-- ===== TERMS OF SERVICE MODAL ===== -->
-<div id="terms-modal-overlay" class="modal-overlay hidden" onclick="if(event.target===this)toggleTermsModal()">
+<div id="terms-modal-overlay" class="modal-overlay hidden" data-backdrop-close="toggle-terms">
   <div class="modal-card modal-wide">
     <div class="modal-header">
       <div>
         <h2>Terms of Service</h2>
         <p class="modal-company">Fair use career research platform</p>
       </div>
-      <button onclick="toggleTermsModal()" class="close-btn">✕</button>
+      <button data-action="toggle-terms" class="close-btn">✕</button>
     </div>
     <div class="modal-body legal-modal-content">
       <div>
@@ -685,15 +678,15 @@
       </div>
       <div>
         <div class="legal-section-title">2. Verification and Direct Applications</div>
-        <p>While our automated verification bots continuously validate URL status codes and expiration indicators, job openings can close or change without warning. Users are responsible for verifying job details directly on the hiring employer's official career portal before applying.</p>
+        <p>Users are responsible for verifying job details directly on the hiring employer's official career portal before applying.</p>
       </div>
       <div>
         <div class="legal-section-title">3. Intellectual Property</div>
-        <p>All trademarks, company names, logos, and job descriptions referenced on this platform remain the intellectual property of their respective corporate owners. Inclusion does not imply endorsement or affiliation.</p>
+        <p>All trademarks, company names, logos, and job descriptions referenced on this platform remain the property of their respective corporate owners.</p>
       </div>
       <div>
         <div class="legal-section-title">4. Disclaimer of Warranty</div>
-        <p>The platform is provided "as is" without warranty of any kind, express or implied. We do not guarantee employment, response from recruiters, or 100% continuous uptime.</p>
+        <p>The platform is provided "as is" without warranty of any kind.</p>
       </div>
     </div>
   </div>
@@ -716,36 +709,16 @@
         <span class="status-indicator-dot"></span>
         <span>Telemetry Grid Active</span>
       </span>
-      <button class="footer-link" onclick="togglePrivacyModal()" style="background:none;border:none;padding:0;">Privacy Policy</button>
-      <button class="footer-link" onclick="toggleTermsModal()" style="background:none;border:none;padding:0;">Terms of Service</button>
+      <button class="footer-link" data-action="toggle-privacy" style="background:none;border:none;padding:0;">Privacy Policy</button>
+      <button class="footer-link" data-action="toggle-terms" style="background:none;border:none;padding:0;">Terms of Service</button>
       <a class="footer-link" href="https://github.com/parth2024-tech/JOB-ANALYZER" target="_blank" rel="noopener">GitHub</a>
     </div>
   </div>
 </footer>
 
-<!-- ===== AUTH UNLOCK MODAL ===== -->
-<div id="auth-modal-overlay" class="modal-overlay hidden" onclick="closeAuthModal()">
-  <div class="modal-card modal-sm" onclick="event.stopPropagation()">
-    <div class="modal-header">
-      <div>
-        <h2 class="modal-title">Unlock Control Plane</h2>
-        <p class="modal-subtitle">Enter the server Auth Key printed on startup (or API_AUTH_TOKEN)</p>
-      </div>
-      <button class="modal-close" onclick="closeAuthModal()">✕</button>
-    </div>
-    <div class="modal-body">
-      <form onsubmit="submitAuthLogin(event)" style="display:flex;flex-direction:column;gap:12px;">
-        <input type="password" id="auth-token-input" class="search-input" placeholder="Paste server Auth Key..." autocomplete="current-password" />
-        <button type="submit" class="btn-action btn-primary">Authenticate Session</button>
-      </form>
-    </div>
-  </div>
-</div>
-
 <!-- ===== TOAST ===== -->
 <div id="toast" class="toast hidden"></div>
 
-<!-- Chart.js CDN -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script type="module" src="/static/js/main.js"></script>
 </body>

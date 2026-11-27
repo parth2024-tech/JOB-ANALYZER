@@ -3,13 +3,21 @@ services:
     name: cybersec-intel-grid
     env: python
     region: oregon
-    plan: free
+    plan: starter
     buildCommand: "pip install -r requirements.txt"
-    startCommand: "python web_server.py"
+    startCommand: "python main.py --web"
+    disk:
+      name: cybersec-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: HOST
         value: 0.0.0.0
       - key: PORT
         value: 8080
+      - key: DB_PATH
+        value: /var/data/jobs.db
+      - key: BACKUP_SYNC_DIR
+        value: /var/data/backups
       - key: PYTHON_VERSION
         value: 3.11.9

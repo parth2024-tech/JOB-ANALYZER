@@ -1,4 +1,4 @@
-// Shared reactive application state and strict XSS-safe helpers
+// Shared reactive application state and XSS-safe helpers
 export const DEFAULT_SKILLS = [
   "linux", "python", "wireshark", "nmap", "burp suite", "splunk",
   "owasp", "tcp/ip", "siem", "soc", "kali linux", "iso 27001",
@@ -23,6 +23,7 @@ export const state = {
   max_exp: "",
   sort: "newest",
   location_scope: "all",
+  triage_view: "inbox",
   remote: null,
   viewMode: localStorage.getItem("viewMode") || "grid",
   lastTimestamp: new Date().toISOString(),
@@ -32,14 +33,14 @@ export const state = {
   wsReady: false,
   pendingNewJobs: 0,
   userSkills: JSON.parse(localStorage.getItem("userSkills") || JSON.stringify(DEFAULT_SKILLS)),
+  mutedCompanies: [],
+  preferInternship: true,
   jobCache: {},
   kanbanStages: JSON.parse(localStorage.getItem("kanbanStages") || "{}"),
   currentJobForPitch: null,
   currentPitchTab: "linkedin",
   subscriptions: [],
   trendsData: null,
-  csrfToken: sessionStorage.getItem("csrfToken") || "",
-  authToken: sessionStorage.getItem("authToken") || "",
 };
 
 export function escapeHtml(str) {
@@ -99,34 +100,31 @@ export function formatDate(iso) {
   if (!iso) return "";
   try {
     const d = new Date(iso);
-    const diff = Math.floor((Date.now() - d.getTime()) / 1000);
-    if (diff < 60) return "just now";
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   } catch {
-    return String(iso).substring(0, 10);
+    return iso;
   }
 }
 
-export function getAgeDays(dateStr) {
-  if (!dateStr) return 0;
+export function getAgeDays(iso) {
+  if (!iso) return 999;
   try {
-    const d = new Date(dateStr);
-    return Math.max(0, Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24)));
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 999;
+    return Math.floor((Date.now() - d.getTime()) / 86400000);
   } catch {
-    return 0;
+    return 999;
   }
 }
 
 export function getCategoryInfo(cat) {
   const map = {
     vendor: { label: "Vendor", cls: "badge-cat-vendor" },
-    mssp: { label: "MSSP", cls: "badge-cat-mssp" },
+    mssp: { label: "MSSP / SOC", cls: "badge-cat-mssp" },
     consulting: { label: "Consulting", cls: "badge-cat-consulting" },
-    indian_it: { label: "Indian IT", cls: "badge-cat-indian-it" },
-    government: { label: "Govt", cls: "badge-cat-govt" },
-    other: { label: "Enterprise", cls: "badge-cat-other" },
+    indian_it: { label: "IT Services", cls: "badge-cat-it" },
+    government: { label: "Government", cls: "badge-cat-gov" },
   };
-  return map[cat] || { label: cat || "Enterprise", cls: "badge-cat-other" };
+  return map[cat] || { label: "Tech / Cyber", cls: "badge-cat-other" };
 }

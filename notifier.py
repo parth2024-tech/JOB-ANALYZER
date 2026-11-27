@@ -12,7 +12,7 @@ from typing import Any
 import aiohttp
 from loguru import logger
 
-from app.core.security import escape_telegram_html, sanitize_href
+from app.core.escaping import escape_telegram_html, sanitize_href
 
 
 @dataclass
@@ -294,12 +294,36 @@ class TelegramNotifier:
 def load_config(config_path: str = "config.yaml") -> TelegramConfig:
     import yaml
 
+    if not os.path.exists(config_path):
+        return TelegramConfig(
+            bot_token=os.getenv("TELEGRAM_BOT_TOKEN", ""),
+            chat_id=str(os.getenv("TELEGRAM_CHAT_ID", "") or ""),
+        )
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f) or {}
     tg = cfg.get("telegram", {})
     token = os.getenv("TELEGRAM_BOT_TOKEN") or tg.get("bot_token", "")
     chat_id = os.getenv("TELEGRAM_CHAT_ID") or tg.get("chat_id", "")
-    return TelegramConfig(bot_token=token, chat_id=str(chat_id or ""))
+    return TelegramConfig(bot_token=str(token or ""), chat_id=str(chat_id or ""))
+
+
+def validate_telegram_config(config: TelegramConfig, *, strict: bool = False) -> list[str]:
+    """Check Telegram credentials for silent half-configured states and fail loudly if requested."""
+    issues: list[str] = []
+    has_token = bool(config.bot_token.strip())
+    has_chat = bool(config.chat_id.strip())
+    if has_token != has_chat:
+        issues.append("Partial Telegram config: both bot_token and chat_id must be set together.")
+    if has_token and (":" not in config.bot_token or "YOUR_" in config.bot_token.upper()):
+        issues.append("Telegram bot_token looks malformed or placeholder.")
+    if has_chat and ("YOUR_" in config.chat_id.upper()):
+        issues.append("Telegram chat_id looks like a placeholder.")
+
+    for issue in issues:
+        logger.error(f"[TELEGRAM CONFIG ERROR] {issue}")
+    if strict and issues:
+        raise ValueError("; ".join(issues))
+    return issues
 
 
 async def test_notifier() -> None:

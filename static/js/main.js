@@ -1,4 +1,4 @@
-// Modular SPA entrypoint for CyberSec Intel Grid
+// Pure ES-module entrypoint with delegated event listeners (zero inline handlers or window globals)
 import {
   state,
   escapeHtml,
@@ -11,9 +11,9 @@ import {
   apiFetch,
   buildJobQueryParams,
   exportCSV,
-  openAuthModal,
-  closeAuthModal,
-  submitAuthLogin,
+  fetchProfile,
+  muteCompanyApi,
+  triageJob,
 } from "./api.js";
 import { connectWebSocket, registerWsHandlers, pollNewJobs, dismissBanner } from "./ws.js";
 import { renderCharts } from "./charts.js";
@@ -70,6 +70,7 @@ function syncUrlParams() {
   if (state.max_exp !== "") p.set("max_exp", state.max_exp);
   if (state.sort !== "newest") p.set("sort", state.sort);
   if (state.location_scope !== "all") p.set("scope", state.location_scope);
+  if (state.triage_view !== "inbox") p.set("view", state.triage_view);
   if (state.remote !== null) p.set("remote", state.remote ? "1" : "0");
   if (state.page > 1) p.set("page", String(state.page));
   const qs = p.toString();
@@ -87,6 +88,7 @@ function readUrlParams() {
   if (p.get("max_exp") !== null) state.max_exp = p.get("max_exp");
   if (p.get("sort")) state.sort = p.get("sort");
   if (p.get("scope")) state.location_scope = p.get("scope");
+  if (p.get("view")) state.triage_view = p.get("view");
   if (p.get("remote")) state.remote = p.get("remote") === "1";
   if (p.get("page")) state.page = Math.max(1, parseInt(p.get("page"), 10));
   if (state.search && document.getElementById("search-input")) document.getElementById("search-input").value = state.search;
@@ -102,7 +104,25 @@ function setViewMode(mode, save = true) {
   document.getElementById("job-grid")?.classList.toggle("hidden", mode !== "grid");
   document.getElementById("job-table-container")?.classList.toggle("hidden", mode !== "table");
   document.getElementById("job-kanban-container")?.classList.toggle("hidden", mode !== "kanban");
-  if (mode === "kanban") renderKanban(Object.values(state.jobCache));
+  if (mode === "kanban") {
+    hydrateApplicationsAndRenderKanban();
+  }
+}
+
+async function hydrateApplicationsAndRenderKanban() {
+  try {
+    const res = await fetch("/api/applications");
+    if (res.ok) {
+      const data = await res.json();
+      (data.items || []).forEach((appJob) => {
+        state.jobCache[appJob.id] = { ...state.jobCache[appJob.id], ...appJob, applied: true };
+        state.appliedIds.add(appJob.id);
+        const mapped = appJob.app_status === "wishlist" ? "saved" : (appJob.app_status || "applied");
+        state.kanbanStages[appJob.id] = mapped;
+      });
+    }
+  } catch {}
+  renderKanban(Object.values(state.jobCache));
 }
 
 function updatePagination() {
@@ -136,7 +156,12 @@ async function loadJobs(cursor = null) {
     state.totalJobs = data.total || 0;
     state.nextCursor = data.next_cursor || null;
     state.appliedIds = new Set((data.items || []).filter((j) => j.applied).map((j) => j.id));
-    (data.items || []).forEach((j) => { state.jobCache[j.id] = j; });
+    (data.items || []).forEach((j) => {
+      state.jobCache[j.id] = j;
+      if (j.app_status) {
+        state.kanbanStages[j.id] = j.app_status === "wishlist" ? "saved" : j.app_status;
+      }
+    });
 
     const rc = document.getElementById("results-count");
     if (rc) rc.textContent = `Showing ${data.items.length} of ${data.total.toLocaleString()} results`;
@@ -146,7 +171,7 @@ async function loadJobs(cursor = null) {
     } else {
       renderJobCards(data.items);
       renderJobTable(data.items);
-      if (state.viewMode === "kanban") renderKanban(data.items);
+      if (state.viewMode === "kanban") renderKanban(Object.values(state.jobCache));
     }
     updatePagination();
     state.lastTimestamp = new Date().toISOString();
@@ -172,9 +197,7 @@ async function loadStats() {
     setVal("kpi-in-office-india", (s.in_office_india_internships || 0).toLocaleString());
     setVal("kpi-applied", (s.applied_count || 0).toLocaleString());
     renderCharts(s);
-  } catch {
-    // Keep non-fatal
-  }
+  } catch {}
 }
 
 async function loadDomains() {
@@ -224,6 +247,18 @@ async function loadSources() {
   } catch {}
 }
 
+async function syncServerProfile() {
+  try {
+    const prof = await fetchProfile();
+    if (prof && Array.isArray(prof.skills) && prof.skills.length) {
+      state.userSkills = prof.skills;
+      state.mutedCompanies = prof.muted_companies || [];
+      state.preferInternship = prof.prefer_internship !== false;
+      localStorage.setItem("userSkills", JSON.stringify(state.userSkills));
+    }
+  } catch {}
+}
+
 function applyFilters() {
   state.domain = document.getElementById("domain-select")?.value || "";
   state.source = document.getElementById("source-select")?.value || "";
@@ -255,6 +290,7 @@ function clearFilters() {
   state.max_exp = "";
   state.sort = "newest";
   state.location_scope = "all";
+  state.triage_view = "inbox";
   state.remote = null;
   state.company_category = "";
   state.min_salary_lpa = "";
@@ -267,7 +303,10 @@ function clearFilters() {
   if (document.getElementById("salary-select")) document.getElementById("salary-select").value = "";
   const rem = document.getElementById("remote-toggle");
   if (rem) { rem.textContent = "Any"; rem.classList.remove("active"); }
-  document.querySelectorAll(".tab-pills .pill").forEach((p) => p.classList.toggle("active", p.dataset.val === "" || p.dataset.val === "all"));
+  document.querySelectorAll(".tab-pills .pill").forEach((p) => {
+    const def = p.dataset.val === "" || p.dataset.val === "all" || p.dataset.val === "inbox";
+    p.classList.toggle("active", def);
+  });
   syncUrlParams();
   loadJobs();
 }
@@ -325,16 +364,7 @@ function setupSearch() {
           ...(data.companies || []).slice(0, 4).map((c) => ({ label: c, type: "Company" })),
         ];
         if (!items.length) { dropdown.classList.add("hidden"); return; }
-        dropdown.innerHTML = items.map((i) => `<div class="autocomplete-item" data-val="${escapeHtml(i.label)}">${escapeHtml(i.label)} <span class="ac-type">${escapeHtml(i.type)}</span></div>`).join("");
-        dropdown.querySelectorAll(".autocomplete-item").forEach((el) => {
-          el.addEventListener("click", () => {
-            input.value = el.dataset.val || "";
-            dropdown.classList.add("hidden");
-            state.search = input.value;
-            state.page = 1;
-            applyFilters();
-          });
-        });
+        dropdown.innerHTML = items.map((i) => `<div class="autocomplete-item" data-action="pick-autocomplete" data-val="${escapeHtml(i.label)}">${escapeHtml(i.label)} <span class="ac-type">${escapeHtml(i.type)}</span></div>`).join("");
         dropdown.classList.remove("hidden");
       } catch {
         dropdown.classList.add("hidden");
@@ -354,7 +384,8 @@ async function markApplied(jobId, btn) {
   });
   if (!res.ok) { showToast("Could not mark as applied", 3000); return; }
   state.appliedIds.add(jobId);
-  if (btn) { btn.textContent = "Applied"; btn.classList.add("done"); }
+  if (state.jobCache[jobId]) state.jobCache[jobId].applied = true;
+  if (btn) { btn.textContent = "Applied"; btn.classList.add("done"); btn.dataset.action = "unmark-applied"; }
   showToast("Marked as applied");
   loadStats();
 }
@@ -363,7 +394,8 @@ async function unmarkApplied(jobId, btn) {
   const res = await apiFetch(`/api/applications/${encodeURIComponent(jobId)}`, { method: "DELETE" });
   if (!res.ok) return;
   state.appliedIds.delete(jobId);
-  if (btn) { btn.textContent = "Mark"; btn.classList.remove("done"); }
+  if (state.jobCache[jobId]) state.jobCache[jobId].applied = false;
+  if (btn) { btn.textContent = "Mark"; btn.classList.remove("done"); btn.dataset.action = "mark-applied"; }
   showToast("Removed from applied list");
   loadStats();
 }
@@ -378,7 +410,7 @@ async function showAppliedJobs() {
 
   const res = await apiFetch("/api/applications");
   if (!res.ok) {
-    if (list) list.innerHTML = '<div class="empty-state"><h3>Unlock control plane to view applications</h3></div>';
+    if (list) list.innerHTML = '<div class="empty-state"><h3>Failed to load applications</h3></div>';
     return;
   }
   const data = await res.json();
@@ -397,7 +429,7 @@ async function showAppliedJobs() {
         <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:8px">Applied: ${formatDate(j.applied_at)}</div>
         <div class="applied-item-actions">
           <a class="btn-sm" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">Apply Again</a>
-          <button class="btn-sm danger" onclick="unmarkApplied('${safeId}', this);this.closest('.applied-item').remove()">Remove</button>
+          <button class="btn-sm danger" data-action="remove-applied-item" data-job-id="${safeId}">Remove</button>
         </div>
       </div>`;
     }).join("");
@@ -418,6 +450,254 @@ async function triggerScrape() {
   }
 }
 
+function toggleSourcesDrawer() {
+  const d = document.getElementById("sources-drawer");
+  const o = document.getElementById("sources-overlay");
+  const willShow = d?.classList.contains("hidden");
+  d?.classList.toggle("hidden");
+  o?.classList.toggle("hidden");
+  if (willShow) loadSources();
+}
+
+function openRecruiterSearch(jobId) {
+  const j = state.jobCache[jobId];
+  if (!j) return;
+  const q = `${j.company} ("technical recruiter" OR "cybersecurity recruiter" OR "talent acquisition")`;
+  window.open(`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`, "_blank", "noopener,noreferrer");
+}
+
+function addFollowUpCalendar(jobId) {
+  const j = state.jobCache[jobId];
+  if (!j) return;
+  const d = new Date();
+  d.setDate(d.getDate() + 5);
+  const ds = d.toISOString().replace(/-|:|\.\d+/g, "").slice(0, 8);
+  const title = encodeURIComponent(`Follow Up: ${j.title} @ ${j.company}`);
+  const details = encodeURIComponent(`Apply link: ${sanitizeUrl(j.apply_url || "")}`);
+  window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}&dates=${ds}T100000Z/${ds}T103000Z`, "_blank", "noopener,noreferrer");
+}
+
+function setupDelegatedEvents() {
+  // Handle logo fallback cleanly without inline onerror
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.tagName === "IMG" && img.dataset.monogram && img.parentElement) {
+      const span = document.createElement("span");
+      span.className = "logo-monogram";
+      span.textContent = img.dataset.monogram;
+      img.parentElement.replaceChildren(span);
+    }
+  }, true);
+
+  // Backdrop clicks on modals
+  document.addEventListener("click", async (e) => {
+    const target = e.target;
+
+    const backdropAction = target.dataset?.backdropClose;
+    if (backdropAction && target.classList.contains("modal-overlay")) {
+      target.classList.add("hidden");
+      return;
+    }
+
+    if (target.closest("[data-stop-propagation]")) {
+      const actionElInside = target.closest("[data-action]");
+      if (!actionElInside) return;
+    }
+
+    const el = target.closest("[data-action]");
+    if (!el) return;
+    const action = el.dataset.action;
+
+    if (el.tagName === "SELECT") return; // handled in 'change' listener
+
+    switch (action) {
+      case "refresh-banner": dismissBanner(); state.page = 1; loadJobs(); loadStats(); break;
+      case "dismiss-banner": dismissBanner(); break;
+      case "set-view": setViewMode(el.dataset.mode || "grid"); break;
+      case "toggle-subscriptions": toggleSubscriptionsModal(); break;
+      case "toggle-trends": toggleTrendsModal(); break;
+      case "toggle-profile": toggleProfileModal(); break;
+      case "toggle-interview": toggleInterviewModal(); break;
+      case "export-csv": exportCSV(); break;
+      case "toggle-sound": toggleSound(); break;
+      case "toggle-theme": toggleTheme(); break;
+      case "toggle-sources": toggleSourcesDrawer(); break;
+      case "toggle-shortcuts": document.getElementById("shortcuts-modal")?.classList.toggle("hidden"); break;
+      case "toggle-privacy": document.getElementById("privacy-modal-overlay")?.classList.toggle("hidden"); break;
+      case "toggle-terms": document.getElementById("terms-modal-overlay")?.classList.toggle("hidden"); break;
+      case "close-job-modal": document.getElementById("job-modal-overlay")?.classList.add("hidden"); break;
+      case "close-pitch-modal": closePitchModal(); break;
+      case "hide-applied":
+        document.getElementById("applied-panel")?.classList.add("hidden");
+        document.getElementById("applied-overlay")?.classList.add("hidden");
+        break;
+      case "set-filter": setFilter(el.dataset.key, el.dataset.val ?? "", el, el.dataset.group); break;
+      case "toggle-remote": toggleRemoteFilter(); break;
+      case "trigger-scrape": triggerScrape(); break;
+      case "copy-notion": copyNotionTable(); break;
+      case "show-applied": showAppliedJobs(); break;
+      case "clear-filters": clearFilters(); break;
+      case "change-page": changePage(parseInt(el.dataset.delta || "1", 10)); break;
+      case "open-job": openJobModal(el.dataset.jobId); break;
+      case "open-pitch": openPitchGenerator(el.dataset.jobId); break;
+      case "switch-pitch-tab": switchPitchTab(el.dataset.tab); break;
+      case "copy-pitch": copyPitchText(); break;
+      case "pitch-recruiter": if (state.currentJobForPitch) openRecruiterSearch(state.currentJobForPitch.id); break;
+      case "pitch-gcal": if (state.currentJobForPitch) addFollowUpCalendar(state.currentJobForPitch.id); break;
+      case "open-subscribe": {
+        const j = state.jobCache[el.dataset.jobId];
+        toggleSubscriptionsModal();
+        if (j) {
+          const ci = document.getElementById("sub-company-input");
+          const ri = document.getElementById("sub-role-input");
+          if (ci && j.company && j.company !== "Unknown") ci.value = j.company;
+          if (ri && j.title) ri.value = j.title.replace(/\(.*?\)/g, "").trim();
+        }
+        break;
+      }
+      case "open-recruiter": openRecruiterSearch(el.dataset.jobId); break;
+      case "open-research": {
+        const j = state.jobCache[el.dataset.jobId];
+        if (!j) break;
+        if (el.dataset.kind === "levels") {
+          const slug = j.company.toLowerCase().replace(/[^a-z0-9]/g, "-");
+          window.open(`https://www.levels.fyi/companies/${encodeURIComponent(slug)}/salaries`, "_blank", "noopener,noreferrer");
+        } else {
+          window.open(`https://www.glassdoor.com/Search/results.htm?keyword=${encodeURIComponent(j.company)}`, "_blank", "noopener,noreferrer");
+        }
+        break;
+      }
+      case "gcal-followup": addFollowUpCalendar(el.dataset.jobId); break;
+      case "copy-job-link": {
+        const j = state.jobCache[el.dataset.jobId];
+        if (j) copyLink((j.application_routes || {}).direct_url || j.apply_url || "");
+        break;
+      }
+      case "mark-applied": await markApplied(el.dataset.jobId, el); break;
+      case "unmark-applied": await unmarkApplied(el.dataset.jobId, el); break;
+      case "remove-applied-item":
+        await unmarkApplied(el.dataset.jobId, null);
+        el.closest(".applied-item")?.remove();
+        break;
+      case "triage-dismiss":
+        await triageJob(el.dataset.jobId, "dismiss");
+        showToast("Job dismissed");
+        document.getElementById("job-modal-overlay")?.classList.add("hidden");
+        loadJobs();
+        loadStats();
+        break;
+      case "triage-snooze":
+        await triageJob(el.dataset.jobId, "snooze", 7);
+        showToast("Snoozed for 7 days");
+        loadJobs();
+        loadStats();
+        break;
+      case "triage-restore":
+        await triageJob(el.dataset.jobId, "restore");
+        showToast("Restored to Inbox");
+        loadJobs();
+        loadStats();
+        break;
+      case "mute-company":
+        if (el.dataset.company) {
+          await muteCompanyApi(el.dataset.company);
+          await syncServerProfile();
+          showToast(`Muted ${el.dataset.company}`);
+          document.getElementById("job-modal-overlay")?.classList.add("hidden");
+          loadJobs();
+          loadStats();
+        }
+        break;
+      case "toggle-quick-skill": toggleQuickSkill(el.dataset.skill || ""); break;
+      case "save-skills": await saveUserSkills(() => { loadJobs(); loadStats(); }); break;
+      case "reset-skills": resetUserSkills(); break;
+      case "switch-interview-tab": switchInterviewTab(el.dataset.tab || "soc"); break;
+      case "reload-subscriptions": loadSubscriptions(); break;
+      case "toggle-sub": toggleSubscriptionActive(Number(el.dataset.subId), () => loadJobs()); break;
+      case "delete-sub": deleteSubscription(Number(el.dataset.subId), () => loadJobs()); break;
+      case "load-trends": loadTrends(parseInt(el.dataset.days || "30", 10), el); break;
+      case "filter-correlation":
+        toggleTrendsModal();
+        state.search = `${el.dataset.company || ""} ${el.dataset.role || ""}`.trim();
+        if (document.getElementById("search-input")) document.getElementById("search-input").value = state.search;
+        state.page = 1;
+        applyFilters();
+        break;
+      case "pick-autocomplete": {
+        const inp = document.getElementById("search-input");
+        if (inp) inp.value = el.dataset.val || "";
+        document.getElementById("autocomplete-dropdown")?.classList.add("hidden");
+        state.search = el.dataset.val || "";
+        state.page = 1;
+        applyFilters();
+        break;
+      }
+      default: break;
+    }
+  });
+
+  // Delegated select changes
+  document.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset?.action === "apply-filters") {
+      state.page = 1;
+      applyFilters();
+    } else if (el.dataset?.action === "kanban-stage") {
+      changeJobStage(el.dataset.jobId, el.value);
+      playCyberSound("apply");
+    }
+  });
+
+  // Subscription form submit
+  document.getElementById("subscription-form")?.addEventListener("submit", (e) => {
+    handleCreateSubscription(e, () => loadJobs());
+  });
+
+  // Resume dropzone
+  const dz = document.getElementById("resume-dropzone");
+  const rfi = document.getElementById("resume-file-input");
+  dz?.addEventListener("click", () => rfi?.click());
+  dz?.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+  dz?.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz?.addEventListener("drop", handleResumeDrop);
+  rfi?.addEventListener("change", handleResumeFileSelect);
+
+  // Kanban drag-and-drop
+  const kb = document.getElementById("kanban-board");
+  kb?.addEventListener("dragstart", (e) => {
+    const card = e.target.closest(".kanban-card");
+    if (!card) return;
+    e.dataTransfer?.setData("text/plain", card.dataset.jobId || "");
+    card.classList.add("dragging");
+    playCyberSound("click");
+  });
+  kb?.addEventListener("dragend", (e) => {
+    e.target.closest(".kanban-card")?.classList.remove("dragging");
+  });
+  kb?.addEventListener("dragover", (e) => {
+    const col = e.target.closest(".kanban-col-body");
+    if (!col) return;
+    e.preventDefault();
+    col.classList.add("drag-over");
+  });
+  kb?.addEventListener("dragleave", (e) => {
+    const col = e.target.closest(".kanban-col-body");
+    col?.classList.remove("drag-over");
+  });
+  kb?.addEventListener("drop", (e) => {
+    const col = e.target.closest(".kanban-col-body");
+    if (!col) return;
+    e.preventDefault();
+    col.classList.remove("drag-over");
+    const jid = e.dataTransfer?.getData("text/plain");
+    const targetStage = col.dataset.stage;
+    if (jid && targetStage) {
+      changeJobStage(jid, targetStage);
+      playCyberSound("apply");
+    }
+  });
+}
+
 function setupKeyboard() {
   document.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") {
@@ -431,152 +711,25 @@ function setupKeyboard() {
     else if (e.key === "r" || e.key === "R") { loadJobs(); loadStats(); }
     else if (e.key === "?") document.getElementById("shortcuts-modal")?.classList.toggle("hidden");
     else if (e.key === "Escape") {
-      document.getElementById("job-modal-overlay")?.classList.add("hidden");
-      document.getElementById("shortcuts-modal")?.classList.add("hidden");
-      closeAuthModal();
+      document.querySelectorAll(".modal-overlay").forEach((m) => m.classList.add("hidden"));
     }
   });
 }
 
-// Expose callbacks cleanly for inline HTML handlers
-Object.assign(window, {
-  toggleTheme,
-  setViewMode,
-  setFilter,
-  applyFilters,
-  clearFilters,
-  toggleRemoteFilter,
-  changePage,
-  openJobModal,
-  closeJobModal: () => document.getElementById("job-modal-overlay")?.classList.add("hidden"),
-  markApplied,
-  unmarkApplied,
-  showAppliedJobs,
-  hideAppliedJobs: () => {
-    document.getElementById("applied-panel")?.classList.add("hidden");
-    document.getElementById("applied-overlay")?.classList.add("hidden");
-  },
-  triggerScrape,
-  exportCSV,
-  toggleSourcesDrawer: () => {
-    const d = document.getElementById("sources-drawer");
-    const o = document.getElementById("sources-overlay");
-    const willShow = d?.classList.contains("hidden");
-    d?.classList.toggle("hidden");
-    o?.classList.toggle("hidden");
-    if (willShow) loadSources();
-  },
-  toggleShortcutsModal: (forceClose = false) => {
-    const m = document.getElementById("shortcuts-modal");
-    if (!m) return;
-    if (forceClose) m.classList.add("hidden");
-    else m.classList.toggle("hidden");
-  },
-  refreshJobsFromBanner: () => { dismissBanner(); state.page = 1; loadJobs(); loadStats(); },
-  dismissBanner,
-  toggleProfileModal,
-  toggleQuickSkill,
-  saveUserSkills: () => saveUserSkills(() => loadJobs()),
-  resetUserSkills,
-  handleResumeDrop,
-  handleResumeFileSelect,
-  openPitchGenerator,
-  closePitchModal,
-  switchPitchTab,
-  copyPitchText,
-  copyNotionTable,
-  toggleInterviewModal,
-  switchInterviewTab,
-  toggleSound,
-  changeJobStage,
-  handleDragOver: (e) => { e.preventDefault(); e.currentTarget.classList.add("drag-over"); },
-  handleDragLeave: (e) => { e.currentTarget.classList.remove("drag-over"); },
-  handleDrop: (e, targetStage) => {
-    e.preventDefault();
-    e.currentTarget.classList.remove("drag-over");
-    const jid = e.dataTransfer?.getData("text/plain");
-    if (jid) { changeJobStage(jid, targetStage); playCyberSound("apply"); }
-  },
-  toggleSubscriptionsModal,
-  handleCreateSubscription: (e) => handleCreateSubscription(e, () => loadJobs()),
-  toggleSubscriptionActive: (id) => toggleSubscriptionActive(id, () => loadJobs()),
-  deleteSubscription: (id) => deleteSubscription(id, () => loadJobs()),
-  toggleTrendsModal,
-  loadTrends,
-  filterByCorrelationEl: (el) => {
-    toggleTrendsModal();
-    state.search = `${el.dataset.company || ""} ${el.dataset.role || ""}`.trim();
-    if (document.getElementById("search-input")) document.getElementById("search-input").value = state.search;
-    state.page = 1;
-    applyFilters();
-  },
-  openSubscribeForJobById: (id) => {
-    const j = state.jobCache[id];
-    toggleSubscriptionsModal();
-    if (j) {
-      const ci = document.getElementById("sub-company-input");
-      const ri = document.getElementById("sub-role-input");
-      if (ci && j.company && j.company !== "Unknown") ci.value = j.company;
-      if (ri && j.title) ri.value = j.title.replace(/\(.*?\)/g, "").trim();
-    }
-  },
-  openRecruiterSearchById: (id) => {
-    const j = state.jobCache[id];
-    if (!j) return;
-    const q = `${j.company} ("technical recruiter" OR "cybersecurity recruiter" OR "talent acquisition")`;
-    window.open(`https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(q)}`, "_blank", "noopener,noreferrer");
-  },
-  openCompanyResearchById: (id, kind) => {
-    const j = state.jobCache[id];
-    if (!j) return;
-    if (kind === "levels") {
-      const slug = j.company.toLowerCase().replace(/[^a-z0-9]/g, "-");
-      window.open(`https://www.levels.fyi/companies/${encodeURIComponent(slug)}/salaries`, "_blank", "noopener,noreferrer");
-    } else {
-      window.open(`https://www.glassdoor.com/Search/results.htm?keyword=${encodeURIComponent(j.company)}`, "_blank", "noopener,noreferrer");
-    }
-  },
-  addFollowUpCalendar: () => state.currentJobForPitch && window.addFollowUpCalendarForJob(state.currentJobForPitch.id),
-  addFollowUpCalendarForJob: (id) => {
-    const j = state.jobCache[id];
-    if (!j) return;
-    const d = new Date();
-    d.setDate(d.getDate() + 5);
-    const ds = d.toISOString().replace(/-|:|\.\d+/g, "").slice(0, 8);
-    const title = encodeURIComponent(`Follow Up: ${j.title} @ ${j.company}`);
-    const details = encodeURIComponent(`Apply link: ${sanitizeUrl(j.apply_url || "")}`);
-    window.open(`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&details=${details}&dates=${ds}T100000Z/${ds}T103000Z`, "_blank", "noopener,noreferrer");
-  },
-  copyLinkById: (id) => {
-    const j = state.jobCache[id];
-    if (j) copyLink((j.application_routes || {}).direct_url || j.apply_url || "");
-  },
-  openRecruiterSearchFromPitch: () => state.currentJobForPitch && window.openRecruiterSearchById(state.currentJobForPitch.id),
-  togglePrivacyModal: (forceClose = false) => {
-    const el = document.getElementById("privacy-modal-overlay");
-    if (el) el.classList.toggle("hidden", forceClose ? true : undefined);
-  },
-  toggleTermsModal: (forceClose = false) => {
-    const el = document.getElementById("terms-modal-overlay");
-    if (el) el.classList.toggle("hidden", forceClose ? true : undefined);
-  },
-  openAuthModal,
-  closeAuthModal,
-  submitAuthLogin,
-});
-
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(localStorage.getItem("theme") || "dark");
-  setViewMode(state.viewMode, false);
   readUrlParams();
+  setupDelegatedEvents();
+  setupSearch();
+  setupKeyboard();
+  await syncServerProfile();
+  setViewMode(state.viewMode, false);
   registerWsHandlers(() => loadJobs(), () => loadStats());
   loadJobs();
   loadStats();
   loadDomains();
   loadSources();
   loadSubscriptions();
-  setupSearch();
-  setupKeyboard();
-  if (state.authToken || state.csrfToken) connectWebSocket();
+  connectWebSocket();
   setInterval(pollNewJobs, 60000);
 });

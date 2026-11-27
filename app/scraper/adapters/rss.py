@@ -24,10 +24,10 @@ class RSSAdapter(BaseAdapter):
             soup = BeautifulSoup(description, "html.parser")
             description = soup.get_text()[:5000]
 
-            if "author" in entry:
-                company = entry.author
-            elif "publisher" in entry:
-                company = entry.publisher
+            if entry.get("author"):
+                company = entry.get("author")
+            elif entry.get("publisher"):
+                company = entry.get("publisher")
             else:
                 parts = title.split(" at ")
                 company = parts[-1].split(" (")[0].strip() if len(parts) > 1 else "Unknown"

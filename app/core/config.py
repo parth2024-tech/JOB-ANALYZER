@@ -1,8 +1,7 @@
-"""Centralized application configuration with strict secret handling."""
+"""Personal-first runtime configuration with optional Basic Auth for public cloud hosting."""
 from __future__ import annotations
 
 import os
-import secrets
 from pathlib import Path
 from typing import Any
 
@@ -11,38 +10,36 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class SecuritySettings(BaseSettings):
+def resolve_bind_host(explicit_host: str | None = None) -> str:
+    """Bind 0.0.0.0 by default (and in PaaS/PORT environments), or 127.0.0.1 if explicitly passed."""
+    if explicit_host:
+        return explicit_host
+    env_host = os.getenv("HOST", "").strip()
+    if env_host:
+        return env_host
+    return "0.0.0.0"
+
+
+class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="", extra="ignore", populate_by_name=True)
 
-    api_auth_token: str = Field(default="", alias="API_AUTH_TOKEN")
-    allowed_origins_raw: str = Field(default="", alias="ALLOWED_ORIGINS")
-    host: str = Field(default="127.0.0.1", alias="HOST")
     port: int = Field(default=8080, alias="PORT")
-    rate_limit_rpm: int = Field(default=120, alias="RATE_LIMIT_RPM")
-    mutate_rate_limit_rpm: int = Field(default=30, alias="MUTATE_RATE_LIMIT_RPM")
+    db_path: str = Field(default="jobs.db", alias="DB_PATH")
+    config_path: str = Field(default="config.yaml", alias="CONFIG_PATH")
+    proxy_url: str = Field(default="", alias="PROXY_URL")
+    backup_sync_dir: str = Field(default="", alias="BACKUP_SYNC_DIR")
+
+    # Optional HTTP Basic Auth (disabled locally by default; set both env vars to gate public deployments)
+    basic_auth_user: str = Field(default="", alias="BASIC_AUTH_USER")
+    basic_auth_pass: str = Field(default="", alias="BASIC_AUTH_PASS")
+
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")
-    telegram_admin_chat_id: str = Field(default="", alias="TELEGRAM_ADMIN_CHAT_ID")
-
-    def allowed_origins(self) -> set[str]:
-        if self.allowed_origins_raw.strip():
-            return {o.strip().rstrip("/") for o in self.allowed_origins_raw.split(",") if o.strip()}
-        return {
-            f"http://127.0.0.1:{self.port}",
-            f"http://localhost:{self.port}",
-        }
 
 
-def resolve_auth_token(explicit_token: str | None = None, env_token: str | None = None) -> str:
-    """Resolve API auth token from explicit arg, env var, or generate ephemeral token."""
-    if explicit_token:
-        return explicit_token
-    if env_token:
-        return env_token
-    from_env = os.getenv("API_AUTH_TOKEN", "").strip()
-    if from_env:
-        return from_env
-    return secrets.token_urlsafe(32)
+def get_settings() -> AppSettings:
+    """Return environment-bound application settings."""
+    return AppSettings()
 
 
 def load_yaml_config(config_path: str | Path = "config.yaml") -> dict[str, Any]:

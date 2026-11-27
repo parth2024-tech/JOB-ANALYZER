@@ -1,6 +1,6 @@
 // Candidate toolkit: Weighted Matcher, Role-Aware Pitch Generator, Interview Prep, Watchlists, Trends, Audio
 import { state, DEFAULT_SKILLS, escapeHtml, sanitizeUrl, showToast } from "./state.js";
-import { apiFetch } from "./api.js";
+import { apiFetch, saveProfile } from "./api.js";
 import { renderTrendsCharts } from "./charts.js";
 
 const CONCEPT_SYNONYMS = {
@@ -72,6 +72,8 @@ export function toggleProfileModal() {
   if (isHidden) {
     const inp = document.getElementById("user-skills-input");
     if (inp) inp.value = (state.userSkills || []).join(", ");
+    const mutedInp = document.getElementById("muted-companies-input");
+    if (mutedInp) mutedInp.value = (state.mutedCompanies || []).join(", ");
     renderQuickSkillsChips();
   }
 }
@@ -87,7 +89,7 @@ export function renderQuickSkillsChips() {
   ];
   container.innerHTML = popular.map((s) => {
     const selected = (state.userSkills || []).some((us) => us.toLowerCase() === s.toLowerCase());
-    return `<span class="quick-chip ${selected ? "selected" : ""}" onclick="toggleQuickSkill('${escapeHtml(s)}')">${escapeHtml(s)}</span>`;
+    return `<span class="quick-chip ${selected ? "selected" : ""}" data-action="toggle-quick-skill" data-skill="${escapeHtml(s)}">${escapeHtml(s)}</span>`;
   }).join("");
 }
 
@@ -102,13 +104,26 @@ export function toggleQuickSkill(skill) {
   renderQuickSkillsChips();
 }
 
-export function saveUserSkills(reloadFn) {
+export async function saveUserSkills(reloadFn) {
   const inp = document.getElementById("user-skills-input");
+  const mutedInp = document.getElementById("muted-companies-input");
   const parsed = (inp ? inp.value : "").split(/[,\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+  const parsedMuted = (mutedInp ? mutedInp.value : "").split(/[,\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+
   state.userSkills = [...new Set(parsed)];
+  state.mutedCompanies = [...new Set(parsedMuted)];
   localStorage.setItem("userSkills", JSON.stringify(state.userSkills));
   toggleProfileModal();
-  showToast("Saved skills profile. Recalculating server match scores...");
+  showToast("Saving profile & rescoring database jobs...");
+
+  const res = await saveProfile({
+    skills: state.userSkills,
+    muted_companies: state.mutedCompanies,
+    prefer_internship: state.preferInternship,
+  });
+  if (res) {
+    showToast(`Profile saved (${res.rescored || 0} jobs rescored)`);
+  }
   if (reloadFn) reloadFn();
 }
 
@@ -168,16 +183,16 @@ function extractAndApplySkillsFromText(text) {
 // ===== ROLE-AWARE OUTREACH & PITCH GENERATOR =====
 export async function openPitchGenerator(jobId) {
   let job = state.jobCache[jobId];
-  if (!job) {
+  if (!job || (job.description || "").length < 150) {
     try {
       const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
-      if (!r.ok) return;
-      job = await r.json();
-      state.jobCache[jobId] = job;
-    } catch {
-      return;
-    }
+      if (r.ok) {
+        job = await r.json();
+        state.jobCache[jobId] = job;
+      }
+    } catch {}
   }
+  if (!job) return;
   state.currentJobForPitch = job;
   initPitchModal(job);
 }
@@ -187,10 +202,9 @@ function initPitchModal(job) {
   document.getElementById("pitch-modal-title").textContent = `Outreach: ${job.company}`;
   document.getElementById("pitch-modal-sub").textContent = `${job.title} • ${job.location || "Remote"}`;
   document.querySelectorAll("#pitch-tabs .pill").forEach((p) => p.classList.remove("active"));
-  const defTab = document.getElementById("ptab-linkedin");
-  if (defTab) defTab.classList.add("active");
+  document.getElementById("ptab-linkedin")?.classList.add("active");
   renderPitchContent();
-  document.getElementById("pitch-modal-overlay").classList.remove("hidden");
+  document.getElementById("pitch-modal-overlay")?.classList.remove("hidden");
 }
 
 export function closePitchModal() {
@@ -211,11 +225,12 @@ function renderPitchContent() {
   if (!textarea) return;
   const match = calculateMatchScore(j);
   const matchedStr = (match.matched.length ? match.matched : state.userSkills || []).slice(0, 4).join(", ");
+  const focusGaps = match.missing.length ? ` (actively upskilling in ${match.missing.slice(0, 2).join(", ")})` : "";
   const domainFocus = (j.domain_tags || []).slice(0, 2).join(" & ") || "cybersecurity operations";
   const isIntern = j.job_type === "internship" || j.seniority_level === "internship";
 
   if (state.currentPitchTab === "linkedin") {
-    textarea.value = `Hi there! I noticed ${j.company} is hiring for the ${j.title} position. With hands-on practice in ${matchedStr || "network defense and SIEM"} focused on ${domainFocus}, I'd love to connect and share my practical security projects.`;
+    textarea.value = `Hi! Saw ${j.company}'s ${j.title} opening (${j.location || "Remote"}). With hands-on practice in ${matchedStr || "network defense and SIEM"} focused on ${domainFocus}, I'd love to connect and share my practical security work.`;
   } else if (state.currentPitchTab === "email") {
     textarea.value = `Subject: ${isIntern ? "Security Intern Application" : "Application"}: ${j.title} — [Your Name]
 
@@ -224,9 +239,9 @@ Hi ${j.company} Security Team,
 I am applying for the ${j.title} role (${j.location || "Remote"}) at ${j.company}.
 
 My practical baseline aligned with your ${domainFocus} focus:
-- Hands-on experience with ${matchedStr || "Linux, Wireshark, and log analysis"}
+- Hands-on experience with ${matchedStr || "Linux, Wireshark, and log analysis"}${focusGaps}
 - Structured lab reports covering OWASP Top 10 and MITRE ATT&CK workflows
-- Ready to take on technical assessments immediately
+- Ready to start technical assessments immediately
 
 Portfolio / GitHub: [Your Link]
 Best regards,
@@ -234,7 +249,7 @@ Best regards,
   } else {
     textarea.value = `Dear ${j.company} Hiring Manager,
 
-I am writing to express strong interest in the ${j.title} role. Through focused security labs and tooling automation, I have built hands-on capability in ${matchedStr || "SIEM triage, vulnerability scanning, and Linux hardening"}.
+I am writing to express strong interest in the ${j.title} role. Through focused security labs and automation tooling, I have built hands-on capability in ${matchedStr || "SIEM triage, vulnerability scanning, and Linux hardening"}${focusGaps}.
 
 I welcome the opportunity to contribute directly to ${j.company}'s ${domainFocus} initiatives.
 
@@ -257,10 +272,11 @@ export function copyNotionTable() {
     showToast("No opportunities currently loaded", 2500);
     return;
   }
-  let md = "| Opportunity | Company | Location | Type | Status | Apply Link |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n";
+  let md = "| Opportunity | Company | Location | Type | Match | Status | Apply Link |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n";
   jobs.slice(0, 50).forEach((j) => {
     const stage = state.kanbanStages[j.id] || (j.applied ? "Applied" : "Wishlist");
-    md += `| ${j.title} | ${j.company} | ${j.location || "Remote"} | ${j.job_type} | ${stage} | [Direct Apply](${sanitizeUrl(j.apply_url || "")}) |\n`;
+    const match = calculateMatchScore(j);
+    md += `| ${j.title} | ${j.company} | ${j.location || "Remote"} | ${j.job_type} | ${match.score}% | ${stage} | [Direct Apply](${sanitizeUrl(j.apply_url || "")}) |\n`;
   });
   navigator.clipboard.writeText(md)
     .then(() => showToast("Copied Markdown table to clipboard (50 rows)"))
@@ -334,9 +350,7 @@ export function playCyberSound(type = "click") {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.start(now);
     osc.stop(now + 0.08);
-  } catch {
-    // Ignore audio policy errors
-  }
+  } catch {}
 }
 
 export function toggleSound() {
@@ -391,8 +405,8 @@ export async function loadSubscriptions() {
           <div class="sub-card-actions">
             <a href="https://www.google.com/search?q=${qStr}+jobs" target="_blank" rel="noopener noreferrer" class="btn-ext-search">Google</a>
             <a href="https://www.linkedin.com/jobs/search/?keywords=${qStr}" target="_blank" rel="noopener noreferrer" class="btn-ext-search">LinkedIn</a>
-            <button class="btn-toggle-sub ${sub.active ? "active" : ""}" onclick="toggleSubscriptionActive(${Number(sub.id)})">${sub.active ? "Active" : "Paused"}</button>
-            <button class="btn-sm" style="color:var(--danger)" onclick="deleteSubscription(${Number(sub.id)})">Delete</button>
+            <button class="btn-toggle-sub ${sub.active ? "active" : ""}" data-action="toggle-sub" data-sub-id="${Number(sub.id)}">${sub.active ? "Active" : "Paused"}</button>
+            <button class="btn-sm" style="color:var(--danger)" data-action="delete-sub" data-sub-id="${Number(sub.id)}">Delete</button>
           </div>
         </div>`;
     }).join("");
@@ -435,7 +449,6 @@ export async function toggleSubscriptionActive(subId, reloadJobsFn) {
 }
 
 export async function deleteSubscription(subId, reloadJobsFn) {
-  if (!confirm("Remove this watchlist subscription?")) return;
   const res = await apiFetch(`/api/subscriptions/${Number(subId)}`, { method: "DELETE" });
   if (res.ok) {
     showToast("Watchlist deleted");
@@ -473,7 +486,7 @@ export async function loadTrends(days = 30, btnEl = null) {
       return;
     }
     tbody.innerHTML = rows.map((row) => `
-      <tr class="correlation-row" data-company="${escapeHtml(row.company)}" data-role="${escapeHtml(row.role)}" onclick="filterByCorrelationEl(this)">
+      <tr class="correlation-row" data-action="filter-correlation" data-company="${escapeHtml(row.company)}" data-role="${escapeHtml(row.role)}">
         <td style="font-weight:600;">${escapeHtml(row.company)}</td>
         <td><span class="sub-role-tag">${escapeHtml(row.role)}</span></td>
         <td><span class="correlation-freq-badge">${Number(row.count)} jobs</span></td>

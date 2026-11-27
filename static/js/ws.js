@@ -1,10 +1,11 @@
-// Real-time WebSocket subscriber with bounded retry backoff
-import { state } from "./state.js";
-import { showToast } from "./state.js";
+// Real-time WebSocket subscriber with exponential backoff reconnect
+import { state, showToast } from "./state.js";
 
 let _onNewJobsCallback = null;
 let _onStatsRefreshCallback = null;
 let _pingInterval = null;
+let _reconnectDelayMs = 1500;
+let _reconnectTimer = null;
 
 export function registerWsHandlers(onNewJobs, onStatsRefresh) {
   _onNewJobsCallback = onNewJobs;
@@ -26,9 +27,10 @@ export function dismissBanner() {
 
 export function connectWebSocket() {
   if (_pingInterval) clearInterval(_pingInterval);
+  if (_reconnectTimer) clearTimeout(_reconnectTimer);
+
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const tokenParam = state.authToken ? `?token=${encodeURIComponent(state.authToken)}` : "";
-  const url = `${proto}//${location.host}/ws${tokenParam}`;
+  const url = `${proto}//${location.host}/ws`;
 
   try {
     state.ws = new WebSocket(url);
@@ -38,6 +40,7 @@ export function connectWebSocket() {
 
   state.ws.onopen = () => {
     state.wsReady = true;
+    _reconnectDelayMs = 1500;
     _pingInterval = setInterval(() => {
       if (state.ws && state.ws.readyState === 1) state.ws.send("ping");
     }, 25000);
@@ -62,10 +65,8 @@ export function connectWebSocket() {
   state.ws.onclose = () => {
     state.wsReady = false;
     if (_pingInterval) clearInterval(_pingInterval);
-    // Avoid reconnect storms on 401 before user authenticates
-    if (state.authToken || state.csrfToken) {
-      setTimeout(connectWebSocket, 10000);
-    }
+    _reconnectTimer = setTimeout(connectWebSocket, _reconnectDelayMs);
+    _reconnectDelayMs = Math.min(30000, _reconnectDelayMs * 2);
   };
 }
 
