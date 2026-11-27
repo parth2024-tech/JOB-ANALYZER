@@ -103,7 +103,7 @@ class CyberSecJobScraper:
         self.running = False
 
 
-async def async_main() -> None:
+def main() -> None:
     settings = AppSettings()
     parser = argparse.ArgumentParser(description="CyberSec Job Scraper & Unified Control Plane")
     parser.add_argument("--config", default=settings.config_path, help="Path to config.yaml")
@@ -121,11 +121,11 @@ async def async_main() -> None:
         return
 
     scraper = CyberSecJobScraper(config_path=args.config, test_mode=args.test, db_path=args.db)
-    await scraper.run_once(lane=args.lane)
+    asyncio.run(scraper.run_once(lane=args.lane))
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(async_main())
+        main()
     except KeyboardInterrupt:
         print("\n👋 Stopped.")
