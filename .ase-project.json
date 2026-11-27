@@ -16,7 +16,8 @@
     "Keep database queries parameterized to prevent SQL injection",
     "Use responsive, high-craft cybersecurity HUD design with dark mode",
     "Handle all API errors with graceful JSON responses",
-    "Provide clear CLI and script commands in run.sh"
+    "Provide clear CLI and script commands in run.sh",
+    "Always start every task response with an explicit estimated completion time (e.g., ⏱️ **Estimated Time**: ~X minutes)."
   ],
   "architecture_patterns": [
     "Asynchronous scraper engine with modular source adapters",
@@ -27,6 +28,19 @@
   "never_do": [
     "Never run blocking synchronous requests in the async event loop",
     "Never store plaintext credentials in code (use config.yaml or env vars)",
-    "Never hardcode static job counts — always compute live from SQLite database"
+    "Never hardcode static job counts — always compute live from SQLite database",
+    "Never commit or push code without passing gitleaks protect --staged secret audit",
+    "Never rely on fragile regex linters when ast-grep (sg) AST rules can be enforced",
+    "Never output verbose unsolicited recaps, exhaustive changelogs, or repetitive summaries that waste tokens — mention ONLY the most critical points unless explicitly asked"
+  ],
+  "preferred_patterns": [
+    "Use gitleaks (gitleaks protect --staged) for zero secret leakage verification before committing or pushing",
+    "Use ast-grep (sg scan) for structural AST-level syntax rules rather than regex linters",
+    "Use just (justfile) for deterministic project verification and task runs",
+    "Use adr-tools (adr new) and D2 (d2) for all architectural decision records and C4 system diagrams",
+    "Use TypeSpec (tsp compile) for contract-first API development and OpenAPI 3.1 generation",
+    "Use vl-convert (vl-convert vl2svg) and Typst CeTZ for declarative standalone vector charts",
+    "Use Typst (typst compile) exclusively for any research paper or scientific document",
+    "Practice extreme token economy: keep responses concise, high-signal, and directly answer user requests without unprompted changelogs or filler"
   ]
 }

@@ -435,6 +435,7 @@ class TestWellfoundAndInternshalaExtensions:
 
     def test_in_office_india_db_filtering_and_stats(self, temp_db):
         from datetime import datetime, timezone
+
         from database import JobEntry
 
         today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")

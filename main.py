@@ -17,6 +17,7 @@ Usage:
 
 import argparse
 import asyncio
+import os
 import signal
 import sys
 from datetime import datetime, timedelta, timezone
@@ -153,8 +154,8 @@ def main():
     parser.add_argument("--test", action="store_true", help="Test mode (no Telegram)")
     parser.add_argument("--stats", action="store_true", help="Show database stats and exit")
     parser.add_argument("--web", action="store_true", help="Start tactical web dashboard and REST API")
-    parser.add_argument("--host", default="0.0.0.0", help="Web dashboard host (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, default=8080, help="Web dashboard port (default: 8080)")
+    parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"), help="Web dashboard host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8080")), help="Web dashboard port (default: 8080)")
 
     args = parser.parse_args()
 

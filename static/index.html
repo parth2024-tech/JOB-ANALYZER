@@ -235,6 +235,7 @@
       <label class="filter-label">Sort</label>
       <select id="sort-select" class="filter-select" onchange="applyFilters()">
         <option value="newest">Newest First</option>
+        <option value="match_score">Best Match</option>
         <option value="salary_high">Highest Salary</option>
         <option value="oldest">Oldest First</option>
         <option value="title">Title A-Z</option>
@@ -722,11 +723,30 @@
   </div>
 </footer>
 
+<!-- ===== AUTH UNLOCK MODAL ===== -->
+<div id="auth-modal-overlay" class="modal-overlay hidden" onclick="closeAuthModal()">
+  <div class="modal-card modal-sm" onclick="event.stopPropagation()">
+    <div class="modal-header">
+      <div>
+        <h2 class="modal-title">Unlock Control Plane</h2>
+        <p class="modal-subtitle">Enter the server Auth Key printed on startup (or API_AUTH_TOKEN)</p>
+      </div>
+      <button class="modal-close" onclick="closeAuthModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <form onsubmit="submitAuthLogin(event)" style="display:flex;flex-direction:column;gap:12px;">
+        <input type="password" id="auth-token-input" class="search-input" placeholder="Paste server Auth Key..." autocomplete="current-password" />
+        <button type="submit" class="btn-action btn-primary">Authenticate Session</button>
+      </form>
+    </div>
+  </div>
+</div>
+
 <!-- ===== TOAST ===== -->
 <div id="toast" class="toast hidden"></div>
 
 <!-- Chart.js CDN -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-<script src="/static/app.js"></script>
+<script type="module" src="/static/js/main.js"></script>
 </body>
 </html>
